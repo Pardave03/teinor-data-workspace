@@ -1,0 +1,23 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.db
+*.sqlite3
+backend/data/
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+.env
+.env.*
+
+# OS / IDE / Logs
+.DS_Store
+.vscode/
+.idea/
+*.log
+*.tmp
