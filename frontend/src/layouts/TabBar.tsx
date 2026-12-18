@@ -3,21 +3,32 @@ import {
   BarChart3,
   BookOpen,
   Bookmark,
+  Bot,
+  CalendarClock,
   Clock,
   Cpu,
   Database,
   FileSearch,
+  FlaskConical,
   FolderTree,
   GitBranch,
   History,
   Home,
   KeyRound,
   Layers,
+  LayoutGrid,
+  Maximize2,
+  MessageSquareText,
+  Minimize2,
   Plus,
+  Search,
   Settings,
+  Sparkles,
   Table2,
   Upload,
   Users,
+  Wand2,
+  Wrench,
   X,
 } from "lucide-react";
 import type { TabItem } from "../types/api";
@@ -25,16 +36,30 @@ import type { TabItem } from "../types/api";
 interface TabBarProps {
   tabs: TabItem[];
   activeTabId: string;
+  focusMode: boolean;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onNewSql: () => void;
+  onToggleFocus: () => void;
 }
 
-export function TabBar({ tabs, activeTabId, onSelect, onClose, onNewSql }: TabBarProps) {
+export function TabBar({
+  tabs,
+  activeTabId,
+  focusMode,
+  onSelect,
+  onClose,
+  onNewSql,
+  onToggleFocus,
+}: TabBarProps) {
   const iconFor = (tab: TabItem) => {
     switch (tab.type) {
       case "home":
         return <Home size={14} />;
+      case "search":
+        return <Search size={14} />;
+      case "automations":
+        return <CalendarClock size={14} />;
       case "saved-queries":
         return <Bookmark size={14} />;
       case "dashboards":
@@ -49,6 +74,24 @@ export function TabBar({ tabs, activeTabId, onSelect, onClose, onNewSql }: TabBa
       case "stage-silver":
       case "stage-gold":
         return <Layers size={14} />;
+      case "ai-agents":
+        return <Bot size={14} />;
+      case "ai-analyst":
+        return <MessageSquareText size={14} />;
+      case "ai-mcp":
+        return <Wrench size={14} />;
+      case "ai-functions":
+        return <Sparkles size={14} />;
+      case "ml-models":
+        return <Cpu size={14} />;
+      case "ml-features":
+        return <Wand2 size={14} />;
+      case "ml-experiments":
+        return <FlaskConical size={14} />;
+      case "ml-functions":
+        return <span className="text-[9px] font-bold">fn</span>;
+      case "apps":
+        return <LayoutGrid size={14} />;
       case "history":
         return <Clock size={14} />;
       case "query-details":
@@ -119,6 +162,16 @@ export function TabBar({ tabs, activeTabId, onSelect, onClose, onNewSql }: TabBa
         className="mx-1.5 p-1.5 rounded hover:bg-slate-100 text-slate-500"
       >
         <Plus size={15} />
+      </button>
+      <div className="flex-1" />
+      <button
+        type="button"
+        onClick={onToggleFocus}
+        title={focusMode ? "Salir de modo Focus" : "Modo Focus (pantalla completa)"}
+        className="mr-2 px-2 py-1 rounded hover:bg-slate-100 text-slate-500 text-xs inline-flex items-center gap-1.5 shrink-0"
+      >
+        {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+        Focus
       </button>
     </div>
   );

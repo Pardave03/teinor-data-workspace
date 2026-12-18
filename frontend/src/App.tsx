@@ -3,33 +3,45 @@ import { workspaceApi } from "./api/workspaceApi";
 import { Rail, type NavSectionKey } from "./layouts/Rail";
 import { Sidebar } from "./layouts/Sidebar";
 import { TabBar } from "./layouts/TabBar";
+import { AiStudioPage } from "./pages/AiStudioPage";
+import { AppsPage } from "./pages/AppsPage";
+import { AutomationsPage } from "./pages/AutomationsPage";
 import { DashboardsPage } from "./pages/DashboardsPage";
 import { DataCatalogPage } from "./pages/DataCatalogPage";
 import { DataUploadPage } from "./pages/DataUploadPage";
 import { GovernancePage } from "./pages/GovernancePage";
 import { HomePage } from "./pages/HomePage";
 import { ImportHistoryPage } from "./pages/ImportHistoryPage";
+import { MachineLearningPage } from "./pages/MachineLearningPage";
 import { MonitoringPage } from "./pages/MonitoringPage";
 import { PipelinesPage } from "./pages/PipelinesPage";
 import { QueryHistoryPage } from "./pages/QueryHistoryPage";
 import { SavedQueriesPage } from "./pages/SavedQueriesPage";
+import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SqlEditorPage } from "./pages/SqlEditorPage";
 import { TableExplorerPage } from "./pages/TableExplorerPage";
 import {
   clearAllTempLocalData,
+  DEFAULT_AGENTS,
+  DEFAULT_AUTOMATIONS,
   DEFAULT_CATALOG_DESCRIPTIONS,
   DEFAULT_COMPUTE_SETTINGS,
   DEFAULT_DASHBOARDS,
   DEFAULT_GENERAL_SETTINGS,
   DEFAULT_IMPORT_HISTORY,
+  DEFAULT_MCP_TOOLS,
+  DEFAULT_ML_MODELS,
   DEFAULT_PIPELINES,
   DEFAULT_SAVED_QUERIES,
+  DEFAULT_WORKSPACE_APPS,
   loadLocal,
   saveLocal,
   STORAGE_KEYS,
 } from "./data/tempData";
 import type {
+  AgentDefinition,
+  AutomationRule,
   CatalogDescriptionsMap,
   ComputeSettings,
   CustomDashboard,
@@ -37,10 +49,13 @@ import type {
   DatabaseTreeResponse,
   GeneralSettings,
   ImportHistoryRecord,
+  McpToolDefinition,
+  MlModelItem,
   SavedQueryLocal,
   SchemaName,
   TabItem,
   UploadMode,
+  WorkspaceAppItem,
 } from "./types/api";
 
 function nowFormatted(): string {
@@ -55,6 +70,7 @@ export default function App() {
   ]);
   const [activeTabId, setActiveTabId] = useState<string>("home");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [focusMode, setFocusMode] = useState(false);
   const [dbTree, setDbTree] = useState<DatabaseTreeResponse | null>(null);
   const [dbLoading, setDbLoading] = useState(false);
   const [sqlCounter, setSqlCounter] = useState(1);
@@ -72,11 +88,27 @@ export default function App() {
   const [catalogDescriptions, setCatalogDescriptions] = useState<CatalogDescriptionsMap>(() =>
     loadLocal(STORAGE_KEYS.catalogDescriptions, DEFAULT_CATALOG_DESCRIPTIONS)
   );
-  const [generalSettings, setGeneralSettings] = useState<GeneralSettings>(() =>
-    loadLocal(STORAGE_KEYS.generalSettings, DEFAULT_GENERAL_SETTINGS)
-  );
+  const [generalSettings, setGeneralSettings] = useState<GeneralSettings>(() => ({
+    ...DEFAULT_GENERAL_SETTINGS,
+    ...loadLocal<Partial<GeneralSettings>>(STORAGE_KEYS.generalSettings, {}),
+  }));
   const [computeSettings, setComputeSettings] = useState<ComputeSettings>(() =>
     loadLocal(STORAGE_KEYS.computeSettings, DEFAULT_COMPUTE_SETTINGS)
+  );
+  const [agents, setAgents] = useState<AgentDefinition[]>(() =>
+    loadLocal(STORAGE_KEYS.agents, DEFAULT_AGENTS)
+  );
+  const [mcpTools, setMcpTools] = useState<McpToolDefinition[]>(() =>
+    loadLocal(STORAGE_KEYS.mcpTools, DEFAULT_MCP_TOOLS)
+  );
+  const [mlModels, setMlModels] = useState<MlModelItem[]>(() =>
+    loadLocal(STORAGE_KEYS.mlModels, DEFAULT_ML_MODELS)
+  );
+  const [workspaceApps, setWorkspaceApps] = useState<WorkspaceAppItem[]>(() =>
+    loadLocal(STORAGE_KEYS.workspaceApps, DEFAULT_WORKSPACE_APPS)
+  );
+  const [automations, setAutomations] = useState<AutomationRule[]>(() =>
+    loadLocal(STORAGE_KEYS.automations, DEFAULT_AUTOMATIONS)
   );
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -88,12 +120,27 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToastMsg(null), 2600);
   }, []);
 
+  // Aplicar tema claro / oscuro en <html class="dark">
+  useEffect(() => {
+    const root = document.documentElement;
+    if (generalSettings.theme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+  }, [generalSettings.theme]);
+
   useEffect(() => saveLocal(STORAGE_KEYS.savedQueries, savedQueries), [savedQueries]);
   useEffect(() => saveLocal(STORAGE_KEYS.importHistory, importHistory), [importHistory]);
   useEffect(() => saveLocal(STORAGE_KEYS.dashboards, customDashboards), [customDashboards]);
   useEffect(() => saveLocal(STORAGE_KEYS.catalogDescriptions, catalogDescriptions), [catalogDescriptions]);
   useEffect(() => saveLocal(STORAGE_KEYS.generalSettings, generalSettings), [generalSettings]);
   useEffect(() => saveLocal(STORAGE_KEYS.computeSettings, computeSettings), [computeSettings]);
+  useEffect(() => saveLocal(STORAGE_KEYS.agents, agents), [agents]);
+  useEffect(() => saveLocal(STORAGE_KEYS.mcpTools, mcpTools), [mcpTools]);
+  useEffect(() => saveLocal(STORAGE_KEYS.mlModels, mlModels), [mlModels]);
+  useEffect(() => saveLocal(STORAGE_KEYS.workspaceApps, workspaceApps), [workspaceApps]);
+  useEffect(() => saveLocal(STORAGE_KEYS.automations, automations), [automations]);
 
   const refreshDbTree = useCallback(async () => {
     try {
@@ -148,6 +195,12 @@ export default function App() {
       case "home":
         openOrFocusTab({ id: "home", type: "home", title: "Home" });
         break;
+      case "search":
+        openOrFocusTab({ id: "search", type: "search", title: "Search" });
+        break;
+      case "automations":
+        openOrFocusTab({ id: "automations", type: "automations", title: "Automations" });
+        break;
       case "worksheets": {
         const existingSql = tabs.find((t) => t.type === "sql");
         if (existingSql) {
@@ -164,7 +217,7 @@ export default function App() {
         openOrFocusTab({ id: "dashboards", type: "dashboards", title: "Dashboards" });
         break;
       case "upload":
-        openOrFocusTab({ id: "upload", type: "upload", title: "Upload Data" });
+        openOrFocusTab({ id: "upload", type: "upload", title: "Add data" });
         break;
       case "import-history":
         openOrFocusTab({ id: "import-history", type: "import-history", title: "Import History" });
@@ -180,6 +233,33 @@ export default function App() {
         break;
       case "stage-gold":
         openOrFocusTab({ id: "stage-gold", type: "stage-gold", title: "Gold" });
+        break;
+      case "ai-agents":
+        openOrFocusTab({ id: "ai-agents", type: "ai-agents", title: "Agent Studio" });
+        break;
+      case "ai-analyst":
+        openOrFocusTab({ id: "ai-analyst", type: "ai-analyst", title: "Analyst" });
+        break;
+      case "ai-mcp":
+        openOrFocusTab({ id: "ai-mcp", type: "ai-mcp", title: "MCP & tools" });
+        break;
+      case "ai-functions":
+        openOrFocusTab({ id: "ai-functions", type: "ai-functions", title: "AI Functions" });
+        break;
+      case "ml-models":
+        openOrFocusTab({ id: "ml-models", type: "ml-models", title: "Models" });
+        break;
+      case "ml-features":
+        openOrFocusTab({ id: "ml-features", type: "ml-features", title: "Features" });
+        break;
+      case "ml-experiments":
+        openOrFocusTab({ id: "ml-experiments", type: "ml-experiments", title: "Experiments" });
+        break;
+      case "ml-functions":
+        openOrFocusTab({ id: "ml-functions", type: "ml-functions", title: "ML Functions" });
+        break;
+      case "apps":
+        openOrFocusTab({ id: "apps", type: "apps", title: "Apps" });
         break;
       case "history":
         openOrFocusTab({ id: "history", type: "history", title: "Query History" });
@@ -298,6 +378,18 @@ export default function App() {
     setCatalogDescriptions(DEFAULT_CATALOG_DESCRIPTIONS);
     setGeneralSettings(DEFAULT_GENERAL_SETTINGS);
     setComputeSettings(DEFAULT_COMPUTE_SETTINGS);
+    setAgents(DEFAULT_AGENTS);
+    setMcpTools(DEFAULT_MCP_TOOLS);
+    setMlModels(DEFAULT_ML_MODELS);
+    setWorkspaceApps(DEFAULT_WORKSPACE_APPS);
+    setAutomations(DEFAULT_AUTOMATIONS);
+  };
+
+  const toggleTheme = () => {
+    setGeneralSettings((prev) => ({
+      ...prev,
+      theme: prev.theme === "dark" ? "light" : "dark",
+    }));
   };
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
@@ -305,14 +397,18 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-white text-slate-800">
-      <Rail
-        activeNav={activeNav}
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => setSidebarOpen((v) => !v)}
-        onNavigate={handleNavigate}
-      />
+      {!focusMode && (
+        <Rail
+          activeNav={activeNav}
+          sidebarOpen={sidebarOpen}
+          theme={generalSettings.theme}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleTheme={toggleTheme}
+          onNavigate={handleNavigate}
+        />
+      )}
 
-      {sidebarOpen && (
+      {sidebarOpen && !focusMode && (
         <Sidebar
           activeNav={activeNav}
           compact={generalSettings.compactSidebar}
@@ -321,6 +417,7 @@ export default function App() {
           dbLoading={dbLoading}
           onRefreshDb={() => void refreshDbTree()}
           onNavigate={handleNavigate}
+          onNewSql={() => openNewSqlTab()}
           onOpenTable={openTableTab}
         />
       )}
@@ -329,9 +426,11 @@ export default function App() {
         <TabBar
           tabs={tabs}
           activeTabId={activeTabId}
+          focusMode={focusMode}
           onSelect={setActiveTabId}
           onClose={closeTab}
           onNewSql={() => openNewSqlTab()}
+          onToggleFocus={() => setFocusMode((v) => !v)}
         />
 
         <div className="flex-1 min-h-0 overflow-auto">
@@ -346,6 +445,43 @@ export default function App() {
               onNewSql={() => openNewSqlTab()}
               onReuseQuery={(sql, title) => openNewSqlTab(sql, title)}
               onViewQueryDetails={openQueryDetails}
+            />
+          )}
+
+          {activeTab.type === "search" && (
+            <SearchPage
+              dbTree={dbTree}
+              savedQueries={savedQueries}
+              dashboards={customDashboards}
+              agents={agents}
+              models={mlModels}
+              apps={workspaceApps}
+              onOpenTable={openTableTab}
+              onOpenSql={(sql, title) => openNewSqlTab(sql, title)}
+              onGo={(sec) => handleNavigate(sec)}
+            />
+          )}
+
+          {activeTab.type === "automations" && (
+            <AutomationsPage
+              automations={automations}
+              showMockNotices={generalSettings.showMockNotices}
+              onAddFromTemplate={(tpl) => {
+                setAutomations((prev) => [
+                  { ...tpl, id: `auto-${Date.now()}`, enabled: false, lastRun: "—" },
+                  ...prev,
+                ]);
+                showToast(`Plantilla agregada: ${tpl.name}`);
+              }}
+              onToggleAutomation={(id) =>
+                setAutomations((prev) =>
+                  prev.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a))
+                )
+              }
+              onDeleteAutomation={(id) => {
+                setAutomations((prev) => prev.filter((a) => a.id !== id));
+                showToast("Automatización eliminada");
+              }}
             />
           )}
 
@@ -473,6 +609,77 @@ export default function App() {
                         : "stage-gold"
                 );
               }}
+            />
+          )}
+
+          {(activeTab.type === "ai-agents" ||
+            activeTab.type === "ai-analyst" ||
+            activeTab.type === "ai-mcp" ||
+            activeTab.type === "ai-functions") && (
+            <AiStudioPage
+              view={activeTab.type}
+              agents={agents}
+              tools={mcpTools}
+              dbTree={dbTree}
+              showMockNotices={generalSettings.showMockNotices}
+              onCreateAgent={(ag) => {
+                setAgents((prev) => [
+                  { ...ag, id: `ag-${Date.now()}`, updatedAt: nowFormatted() },
+                  ...prev,
+                ]);
+                showToast(`Agente creado: ${ag.name} (preview)`);
+              }}
+              onDeleteAgent={(id) => {
+                setAgents((prev) => prev.filter((a) => a.id !== id));
+                showToast("Agente eliminado");
+              }}
+              onToggleTool={(id) =>
+                setMcpTools((prev) =>
+                  prev.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t))
+                )
+              }
+              onOpenInWorksheet={(sql, title) => openNewSqlTab(sql, title)}
+            />
+          )}
+
+          {(activeTab.type === "ml-models" ||
+            activeTab.type === "ml-features" ||
+            activeTab.type === "ml-experiments" ||
+            activeTab.type === "ml-functions") && (
+            <MachineLearningPage
+              view={activeTab.type}
+              models={mlModels}
+              showMockNotices={generalSettings.showMockNotices}
+              onCreateModel={(m) => {
+                setMlModels((prev) => [
+                  { ...m, id: `ml-${Date.now()}`, createdAt: nowFormatted().slice(0, 10) },
+                  ...prev,
+                ]);
+                showToast(`Modelo registrado: ${m.name} (preview)`);
+              }}
+              onDeleteModel={(id) => {
+                setMlModels((prev) => prev.filter((m) => m.id !== id));
+                showToast("Modelo eliminado");
+              }}
+            />
+          )}
+
+          {activeTab.type === "apps" && (
+            <AppsPage
+              apps={workspaceApps}
+              showMockNotices={generalSettings.showMockNotices}
+              onCreateApp={(app) => {
+                setWorkspaceApps((prev) => [
+                  { ...app, id: `app-${Date.now()}`, updatedAt: nowFormatted().slice(0, 10) },
+                  ...prev,
+                ]);
+                showToast(`App creada: ${app.name} (preview)`);
+              }}
+              onDeleteApp={(id) => {
+                setWorkspaceApps((prev) => prev.filter((a) => a.id !== id));
+                showToast("App eliminada");
+              }}
+              onOpenDashboards={() => handleNavigate("dashboards")}
             />
           )}
 

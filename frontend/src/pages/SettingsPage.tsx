@@ -137,6 +137,22 @@ export function SettingsPage({
                   <option value="en">English (referencia)</option>
                 </select>
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Tema de la interfaz (estilo Snowflake)
+                </label>
+                <select
+                  value={genDraft.theme}
+                  onChange={(e) =>
+                    setGenDraft({ ...genDraft, theme: e.target.value as "light" | "dark" })
+                  }
+                  className="w-full px-3 py-2 border border-slate-200 rounded-md text-sm bg-white"
+                >
+                  <option value="light">Claro (Light)</option>
+                  <option value="dark">Oscuro (Dark — estilo Snowflake)</option>
+                </select>
+              </div>
             </div>
 
             <div className="space-y-2.5 pt-2 border-t border-slate-100">

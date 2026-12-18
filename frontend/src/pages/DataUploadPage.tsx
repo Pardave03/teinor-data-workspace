@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Upload } from "lucide-react";
+import { Cloud, Database, FileSpreadsheet, Globe, Link2, Server, Upload } from "lucide-react";
 import { workspaceApi } from "../api/workspaceApi";
 import { getErrorMessage } from "../api/client";
 import { DataTable } from "../components/DataTable";
@@ -17,6 +17,7 @@ interface DataUploadPageProps {
 }
 
 export function DataUploadPage({ onUploadSuccess, onImportRecorded }: DataUploadPageProps) {
+  const [showConnectors, setShowConnectors] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [previewCols, setPreviewCols] = useState<string[]>([]);
   const [previewRows, setPreviewRows] = useState<string[][]>([]);
@@ -76,18 +77,98 @@ export function DataUploadPage({ onUploadSuccess, onImportRecorded }: DataUpload
     }
   };
 
+  const connectors = [
+    {
+      title: "Load CSV into a Table",
+      desc: "Sube un archivo .csv local hacia SQLite (Append / Replace).",
+      icon: <FileSpreadsheet size={18} className="text-brand" />,
+      active: true,
+    },
+    {
+      title: "AWS S3",
+      desc: "Importación futura desde buckets S3 / Parquet / Delta.",
+      icon: <Cloud size={18} className="text-amber-500" />,
+      active: false,
+    },
+    {
+      title: "SAP Connector",
+      desc: "Extracción programada de movimientos SAP (MSEG / Inventario).",
+      icon: <Server size={18} className="text-violet-500" />,
+      active: false,
+    },
+    {
+      title: "Meta Ads API",
+      desc: "Sincronización de campañas, gasto y conversiones.",
+      icon: <Globe size={18} className="text-blue-500" />,
+      active: false,
+    },
+    {
+      title: "PostgreSQL / MySQL",
+      desc: "Conexión futura a bases de datos relacionales externas.",
+      icon: <Database size={18} className="text-emerald-600" />,
+      active: false,
+    },
+    {
+      title: "Import from URL / API",
+      desc: "Ingesta directa desde endpoints REST o archivos remotos.",
+      icon: <Link2 size={18} className="text-slate-500" />,
+      active: false,
+    },
+  ];
+
   return (
-    <div className="p-7 max-w-3xl space-y-5">
-      <div>
-        <h2 className="text-xl font-semibold text-slate-900">Data Upload</h2>
-        <p className="text-sm text-slate-500 mt-1">
-          Importa un archivo CSV a SQLite y regístralo en el catálogo.
-        </p>
+    <div className="p-7 max-w-5xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-slate-900">Add data</h2>
+          <p className="text-sm text-slate-500 mt-1">
+            Bring your data into TEINOR DATA WORKSPACE. Hoy está activo el conector CSV real hacia SQLite.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowConnectors((v) => !v)}
+          className="px-3 py-1.5 rounded-md border border-slate-200 hover:bg-slate-50 text-xs text-slate-600"
+        >
+          {showConnectors ? "Ocultar conectores" : "Ver conectores"}
+        </button>
       </div>
+
+      {showConnectors && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {connectors.map((c) => (
+            <div
+              key={c.title}
+              className={`border rounded-lg p-4 bg-white flex flex-col gap-2 ${
+                c.active
+                  ? "border-brand ring-1 ring-brand/20"
+                  : "border-slate-200 opacity-75"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-sm font-medium text-slate-800">
+                  {c.icon}
+                  {c.title}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                    c.active
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-slate-100 text-slate-500"
+                  }`}
+                >
+                  {c.active ? "Activo (API)" : "Próximamente"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">{c.desc}</p>
+            </div>
+          ))}
+        </div>
+      )}
 
       <form
         onSubmit={handleSubmit}
-        className="border border-slate-200 rounded-lg p-5 bg-white space-y-4"
+        className="border border-slate-200 rounded-lg p-5 bg-white space-y-4 max-w-3xl"
       >
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1.5">

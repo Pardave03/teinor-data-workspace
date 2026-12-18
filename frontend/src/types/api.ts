@@ -181,6 +181,7 @@ export interface GeneralSettings {
   numberLocale: "es-PE" | "en-US";
   showMockNotices: boolean;
   compactSidebar: boolean;
+  theme: "light" | "dark";
 }
 
 export interface ComputeSettings {
@@ -190,10 +191,110 @@ export interface ComputeSettings {
   autoRefreshSeconds: number;
 }
 
-// --- Pestañas de navegación (las 7 categorías del menú lateral) ---
+// --- Modelos temporales para AI / Agent Studio, ML, Apps y Automations (Preview) ---
+
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  description: string;
+  model: string;
+  systemPrompt: string;
+  tools: string[];
+  tables: string[];
+  status: "Preview" | "Draft";
+  updatedAt: string;
+}
+
+export interface McpToolDefinition {
+  id: string;
+  name: string;
+  category: "SQL" | "Catalog" | "ML" | "Visualization";
+  description: string;
+  paramsSignature: string;
+  enabled: boolean;
+  requiresBackend: boolean;
+}
+
+export interface AiFunctionDefinition {
+  name: string;
+  signature: string;
+  category: string;
+  description: string;
+  exampleSql: string;
+}
+
+export interface MlModelItem {
+  id: string;
+  name: string;
+  type: "User Model" | "Base Model";
+  framework: string;
+  task: "Regresión" | "Clasificación" | "Series de tiempo" | "Anomalías" | "LLM";
+  database: string;
+  schema: string;
+  version: string;
+  metricLabel: string;
+  metricValue: string;
+  status: "Registered" | "Staging" | "Draft";
+  createdAt: string;
+  description: string;
+}
+
+export interface FeatureItem {
+  id: string;
+  name: string;
+  sourceTable: string;
+  dataType: string;
+  entity: string;
+  description: string;
+  updatedAt: string;
+}
+
+export interface MlExperimentItem {
+  id: string;
+  name: string;
+  modelName: string;
+  algorithm: string;
+  accuracyOrScore: number;
+  metricName: string;
+  durationSec: number;
+  status: "Completed" | "Running" | "Draft";
+  runAt: string;
+}
+
+export interface MlFunctionItem {
+  name: string;
+  modelRef: string;
+  inputSignature: string;
+  outputType: string;
+  description: string;
+}
+
+export interface WorkspaceAppItem {
+  id: string;
+  name: string;
+  type: "Dashboard App" | "Data App" | "Report";
+  description: string;
+  owner: string;
+  status: "Preview" | "Draft";
+  updatedAt: string;
+}
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  category: "Dashboard" | "Calidad" | "Rendimiento" | "Alerta";
+  schedule: string;
+  description: string;
+  enabled: boolean;
+  lastRun: string;
+}
+
+// --- Pestañas de navegación (las categorías del menú lateral) ---
 
 export type TabItem =
   | { id: "home"; type: "home"; title: string }
+  | { id: "search"; type: "search"; title: string }
+  | { id: "automations"; type: "automations"; title: string }
   | { id: "saved-queries"; type: "saved-queries"; title: string }
   | { id: "dashboards"; type: "dashboards"; title: string }
   | { id: "upload"; type: "upload"; title: string }
@@ -202,6 +303,15 @@ export type TabItem =
   | { id: "stage-bronze"; type: "stage-bronze"; title: string }
   | { id: "stage-silver"; type: "stage-silver"; title: string }
   | { id: "stage-gold"; type: "stage-gold"; title: string }
+  | { id: "ai-agents"; type: "ai-agents"; title: string }
+  | { id: "ai-analyst"; type: "ai-analyst"; title: string }
+  | { id: "ai-mcp"; type: "ai-mcp"; title: string }
+  | { id: "ai-functions"; type: "ai-functions"; title: string }
+  | { id: "ml-models"; type: "ml-models"; title: string }
+  | { id: "ml-features"; type: "ml-features"; title: string }
+  | { id: "ml-experiments"; type: "ml-experiments"; title: string }
+  | { id: "ml-functions"; type: "ml-functions"; title: string }
+  | { id: "apps"; type: "apps"; title: string }
   | { id: "history"; type: "history"; title: string }
   | { id: "query-details"; type: "query-details"; title: string; queryId?: number }
   | { id: "activity"; type: "activity"; title: string }
