@@ -1,4 +1,25 @@
-import { BarChart3, Clock, Home, Plus, Table2, Upload, X } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  BookOpen,
+  Bookmark,
+  Clock,
+  Cpu,
+  Database,
+  FileSearch,
+  FolderTree,
+  GitBranch,
+  History,
+  Home,
+  KeyRound,
+  Layers,
+  Plus,
+  Settings,
+  Table2,
+  Upload,
+  Users,
+  X,
+} from "lucide-react";
 import type { TabItem } from "../types/api";
 
 interface TabBarProps {
@@ -14,14 +35,43 @@ export function TabBar({ tabs, activeTabId, onSelect, onClose, onNewSql }: TabBa
     switch (tab.type) {
       case "home":
         return <Home size={14} />;
-      case "history":
-        return <Clock size={14} />;
-      case "upload":
-        return <Upload size={14} />;
+      case "saved-queries":
+        return <Bookmark size={14} />;
       case "dashboards":
         return <BarChart3 size={14} />;
+      case "upload":
+        return <Upload size={14} />;
+      case "import-history":
+        return <History size={14} />;
+      case "pipelines":
+        return <GitBranch size={14} />;
+      case "stage-bronze":
+      case "stage-silver":
+      case "stage-gold":
+        return <Layers size={14} />;
+      case "history":
+        return <Clock size={14} />;
+      case "query-details":
+        return <FileSearch size={14} />;
+      case "activity":
+        return <Activity size={14} />;
+      case "databases":
+        return <Database size={14} />;
+      case "schemas":
+        return <FolderTree size={14} />;
+      case "tables":
       case "table":
         return <Table2 size={14} />;
+      case "data-catalog":
+        return <BookOpen size={14} />;
+      case "users-roles":
+        return <Users size={14} />;
+      case "permissions":
+        return <KeyRound size={14} />;
+      case "compute-settings":
+        return <Cpu size={14} />;
+      case "general-settings":
+        return <Settings size={14} />;
       case "sql":
         return (
           <span className="text-[9px] font-bold border border-current rounded px-1 leading-tight">
@@ -65,7 +115,7 @@ export function TabBar({ tabs, activeTabId, onSelect, onClose, onNewSql }: TabBa
       <button
         type="button"
         onClick={onNewSql}
-        title="Nueva consulta SQL"
+        title="Nueva consulta SQL (Worksheet)"
         className="mx-1.5 p-1.5 rounded hover:bg-slate-100 text-slate-500"
       >
         <Plus size={15} />

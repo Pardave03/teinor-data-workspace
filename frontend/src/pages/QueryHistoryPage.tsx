@@ -6,9 +6,10 @@ import type { QueryHistoryItem } from "../types/api";
 
 interface QueryHistoryPageProps {
   onReuseQuery: (sql: string, title?: string) => void;
+  onViewDetails?: (id: number) => void;
 }
 
-export function QueryHistoryPage({ onReuseQuery }: QueryHistoryPageProps) {
+export function QueryHistoryPage({ onReuseQuery, onViewDetails }: QueryHistoryPageProps) {
   const [items, setItems] = useState<QueryHistoryItem[]>([]);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
@@ -122,7 +123,16 @@ export function QueryHistoryPage({ onReuseQuery }: QueryHistoryPageProps) {
                   <td className="px-3.5 py-2 text-slate-500 text-xs whitespace-nowrap">
                     {item.executed_at}
                   </td>
-                  <td className="px-3.5 py-2 text-right">
+                  <td className="px-3.5 py-2 text-right whitespace-nowrap space-x-1.5">
+                    {onViewDetails && (
+                      <button
+                        type="button"
+                        onClick={() => onViewDetails(item.id)}
+                        className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-100 text-xs inline-flex items-center gap-1"
+                      >
+                        Detalles
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onReuseQuery(item.query_text, `Query #${item.id}.sql`)}

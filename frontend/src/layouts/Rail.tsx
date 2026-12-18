@@ -1,45 +1,55 @@
 import {
   BarChart3,
+  BookOpen,
+  Bookmark,
   Clock,
-  Database,
   FileCode2,
+  GitBranch,
   Home,
   PanelLeft,
+  Settings,
+  Shield,
   Upload,
 } from "lucide-react";
 
+export type NavSectionKey =
+  | "home"
+  | "worksheets"
+  | "saved-queries"
+  | "dashboards"
+  | "upload"
+  | "import-history"
+  | "pipelines"
+  | "stage-bronze"
+  | "stage-silver"
+  | "stage-gold"
+  | "history"
+  | "query-details"
+  | "activity"
+  | "databases"
+  | "schemas"
+  | "tables"
+  | "data-catalog"
+  | "users-roles"
+  | "permissions"
+  | "compute-settings"
+  | "general-settings";
+
 interface RailProps {
-  activeTabId: string;
-  panelOpen: boolean;
-  panelTab: "ws" | "db";
-  onOpenHome: () => void;
-  onOpenHistory: () => void;
-  onOpenUpload: () => void;
-  onOpenDashboards: () => void;
-  onTogglePanel: (tab: "ws" | "db") => void;
-  onNewSql: () => void;
+  activeNav: string;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+  onNavigate: (key: NavSectionKey) => void;
 }
 
-export function Rail({
-  activeTabId,
-  panelOpen,
-  panelTab,
-  onOpenHome,
-  onOpenHistory,
-  onOpenUpload,
-  onOpenDashboards,
-  onTogglePanel,
-  onNewSql,
-}: RailProps) {
+export function Rail({ activeNav, sidebarOpen, onToggleSidebar, onNavigate }: RailProps) {
   const btn = (active: boolean, title: string, onClick: () => void, icon: React.ReactNode) => (
     <button
       type="button"
       title={title}
       onClick={onClick}
       className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${
-        active
-          ? "bg-brand-soft text-brand"
-          : "text-slate-600 hover:bg-slate-100"
+        active ? "bg-brand-soft text-brand" : "text-slate-600 hover:bg-slate-100"
       }`}
     >
       {icon}
@@ -50,35 +60,30 @@ export function Rail({
     <aside className="w-[52px] border-r border-slate-200 bg-white flex flex-col items-center py-2.5 gap-1.5 shrink-0">
       <button
         type="button"
-        onClick={onOpenHome}
+        onClick={() => onNavigate("home")}
         title="TEINOR DATA WORKSPACE"
-        className="w-7 h-7 rounded-md bg-brand text-white font-bold text-sm grid place-items-center mb-2"
+        className="w-7 h-7 rounded-md bg-brand text-white font-bold text-sm grid place-items-center mb-1.5"
       >
         T
       </button>
 
-      {btn(activeTabId === "home", "Home", onOpenHome, <Home size={17} />)}
-      {btn(activeTabId === "history", "Query History", onOpenHistory, <Clock size={17} />)}
-      {btn(
-        panelOpen && panelTab === "ws",
-        "Workspaces",
-        () => onTogglePanel("ws"),
-        <PanelLeft size={17} />
-      )}
-      {btn(
-        panelOpen && panelTab === "db",
-        "Databases",
-        () => onTogglePanel("db"),
-        <Database size={17} />
-      )}
-      {btn(false, "Nuevo archivo SQL", onNewSql, <FileCode2 size={17} />)}
-      {btn(activeTabId === "upload", "Data Upload", onOpenUpload, <Upload size={17} />)}
-      {btn(activeTabId === "dashboards", "Dashboards", onOpenDashboards, <BarChart3 size={17} />)}
+      {btn(sidebarOpen, "Mostrar/ocultar menú lateral", onToggleSidebar, <PanelLeft size={17} />)}
+      {btn(activeNav === "home", "Home", () => onNavigate("home"), <Home size={17} />)}
+      {btn(activeNav === "worksheets", "Worksheets (SQL Editor)", () => onNavigate("worksheets"), <FileCode2 size={17} />)}
+      {btn(activeNav === "saved-queries", "Saved Queries", () => onNavigate("saved-queries"), <Bookmark size={17} />)}
+      {btn(activeNav === "dashboards", "Dashboards", () => onNavigate("dashboards"), <BarChart3 size={17} />)}
+      {btn(activeNav === "upload", "Upload Data", () => onNavigate("upload"), <Upload size={17} />)}
+      {btn(activeNav === "pipelines", "Pipelines", () => onNavigate("pipelines"), <GitBranch size={17} />)}
+      {btn(activeNav === "history", "Query History", () => onNavigate("history"), <Clock size={17} />)}
+      {btn(activeNav === "data-catalog", "Data Catalog", () => onNavigate("data-catalog"), <BookOpen size={17} />)}
+      {btn(activeNav === "users-roles", "Users & Roles", () => onNavigate("users-roles"), <Shield size={17} />)}
 
       <div className="flex-1" />
+
+      {btn(activeNav === "general-settings", "General Settings", () => onNavigate("general-settings"), <Settings size={17} />)}
       <div
         title="Usuario local"
-        className="w-7 h-7 rounded-full bg-slate-200 text-slate-700 text-xs font-semibold grid place-items-center"
+        className="w-7 h-7 rounded-full bg-slate-200 text-slate-700 text-xs font-semibold grid place-items-center mt-1"
       >
         TD
       </div>

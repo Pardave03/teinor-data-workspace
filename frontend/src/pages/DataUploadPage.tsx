@@ -7,9 +7,16 @@ import type { SchemaName, UploadCSVResponse, UploadMode } from "../types/api";
 
 interface DataUploadPageProps {
   onUploadSuccess: (schema: SchemaName, table: string) => void;
+  onImportRecorded?: (entry: {
+    fileName: string;
+    schema: SchemaName;
+    tableName: string;
+    rows: number;
+    operation: UploadMode;
+  }) => void;
 }
 
-export function DataUploadPage({ onUploadSuccess }: DataUploadPageProps) {
+export function DataUploadPage({ onUploadSuccess, onImportRecorded }: DataUploadPageProps) {
   const [file, setFile] = useState<File | null>(null);
   const [previewCols, setPreviewCols] = useState<string[]>([]);
   const [previewRows, setPreviewRows] = useState<string[][]>([]);
@@ -54,6 +61,13 @@ export function DataUploadPage({ onUploadSuccess }: DataUploadPageProps) {
       setError(null);
       const res = await workspaceApi.uploadCsv(file, schemaName, tableName, mode);
       setResult(res);
+      onImportRecorded?.({
+        fileName: file.name,
+        schema: res.schema_name,
+        tableName: res.table_name,
+        rows: res.rows_inserted,
+        operation: res.mode,
+      });
       onUploadSuccess(res.schema_name, res.table_name);
     } catch (err) {
       setError(getErrorMessage(err));

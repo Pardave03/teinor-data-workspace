@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ChevronDown, Play, User } from "lucide-react";
+import { ChevronDown, Play, Save, User } from "lucide-react";
 import { workspaceApi } from "../api/workspaceApi";
 import { getErrorMessage } from "../api/client";
 import { DataTable } from "../components/DataTable";
@@ -9,6 +9,7 @@ interface SqlEditorPageProps {
   title: string;
   sql: string;
   onChangeSql: (sql: string) => void;
+  onSaveToLibrary?: (sql: string, title: string) => void;
 }
 
 const ROLES = [
@@ -83,7 +84,7 @@ function highlightSql(code: string): string {
   );
 }
 
-export function SqlEditorPage({ title, sql, onChangeSql }: SqlEditorPageProps) {
+export function SqlEditorPage({ title, sql, onChangeSql, onSaveToLibrary }: SqlEditorPageProps) {
   const [limit, setLimit] = useState(500);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<QueryExecuteResponse | null>(null);
@@ -232,6 +233,17 @@ export function SqlEditorPage({ title, sql, onChangeSql }: SqlEditorPageProps) {
             <option value={1000}>1000</option>
           </select>
         </label>
+
+        {onSaveToLibrary && (
+          <button
+            type="button"
+            disabled={!sql.trim()}
+            onClick={() => onSaveToLibrary(sql, title)}
+            className="px-3 py-1.5 rounded-md border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-xs font-medium inline-flex items-center gap-1.5 text-slate-700"
+          >
+            <Save size={13} /> Guardar en Saved Queries
+          </button>
+        )}
 
         <button
           type="button"
