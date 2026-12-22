@@ -11,9 +11,14 @@ from app.services.query_service import (
     execute_readonly_query,
     get_query_history,
     get_query_history_by_id,
+    explain_readonly_query,
 )
 
 router = APIRouter(prefix="/api/query", tags=["SQL Editor & History"])
+
+@router.post("/explain")
+def explain_query(payload: QueryExecuteRequest):
+    return explain_readonly_query(payload.sql)
 
 
 @router.post("/execute", response_model=QueryExecuteResponse)

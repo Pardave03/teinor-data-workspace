@@ -48,7 +48,7 @@ pub fn history_page(props: &HistoryPageProps) -> Html {
                         <h1 class="page-title">{ "Query History" }</h1>
                         <span class="pill pill-ok">{ "GET /api/query/history" }</span>
                     </div>
-                    <p class="page-desc">{ "Registro de todas las consultas SQL ejecutadas en el backend Rust." }</p>
+                    <p class="page-desc">{ "Registro persistente de consultas ejecutadas por la API FastAPI." }</p>
                 </div>
                 <button
                     class="btn"

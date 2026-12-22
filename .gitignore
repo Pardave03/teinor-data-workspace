@@ -22,3 +22,6 @@ build/
 .idea/
 *.log
 *.tmp
+
+# Vite cache
+.vite/

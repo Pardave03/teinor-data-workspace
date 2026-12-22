@@ -22,7 +22,7 @@ Verifica que el backend y SQLite estén activos.
 
 ---
 
-## 2. Data Upload (Etapa 1 - Próximo)
+## 2. Data Upload
 
 ### `POST /api/upload/csv`
 Sube un archivo `.csv`, lo valida con Pandas y crea/actualiza una tabla en SQLite.
@@ -173,3 +173,21 @@ Retorna métricas globales (`total_tables`, `total_records`) y métricas dinámi
 }
 ```
 * **Nota:** Si la tabla no tiene columnas compatibles (ej. `fecha`, `categoria`, `producto`), esos campos devuelven `null` o `[]` sin generar error.
+
+## 7. Historial de cargas
+
+`GET /api/upload/history?limit=50` retorna cargas recientes (`id`, `file_name`, `schema_name`, `table_name`, `rows_inserted`, `mode`, `status`, `role_used`, `created_at`). El historial actual registra operaciones exitosas; los rechazos de validación no se guardan.
+
+## 8. Catálogo editable
+
+`GET /api/catalog` lista schema, tabla, filas, descripción, owner y fecha. `PUT /api/catalog/{table}` acepta `{ "description": "...", "owner": "..." }`.
+
+## 9. Consultas guardadas
+
+`GET /api/saved-queries`, `POST /api/saved-queries`, `PUT /api/saved-queries/{id}` y `DELETE /api/saved-queries/{id}` permiten persistir y administrar `{name, folder, description, sql}`.
+
+## 10. Contrato SQL y límites
+
+El backend solo ejecuta sentencias SQL de lectura en conexión SQLite `mode=ro`, con authorizer y límite de tiempo. `schema_context` enviado por algunas versiones del frontend se ignora para compatibilidad; capas son lógicas y no namespaces SQLite. El cliente Yew tiene otras llamadas (pipelines, snapshots, ML, automatizaciones y RBAC) que no están implementadas en este backend y responden 404; no se simulan.
+
+`POST /api/query/explain` recibe `{ "sql": "SELECT ..." }` y devuelve `{query_text, steps}` a partir de `EXPLAIN QUERY PLAN`, también en conexión de solo lectura.

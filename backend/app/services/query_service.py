@@ -156,3 +156,14 @@ def get_query_history_by_id(history_id: int) -> dict:
     if not row:
         raise HTTPException(status_code=404, detail="Registro de historial no encontrado.")
     return dict(row)
+
+
+def explain_readonly_query(sql: str) -> dict:
+    clean_sql = _reject_multiple_statements(sql)
+    with get_connection(readonly=True) as conn:
+        conn.set_authorizer(_readonly_authorizer)
+        try:
+            rows = conn.execute("EXPLAIN QUERY PLAN " + clean_sql).fetchall()
+        except sqlite3.DatabaseError as exc:
+            raise HTTPException(status_code=400, detail=f"Error SQL: {exc}") from exc
+    return {"query_text": clean_sql, "steps": [{"id": r[0], "parent": r[1], "detail": r[3]} for r in rows]}

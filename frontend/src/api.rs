@@ -15,7 +15,10 @@ use crate::models::{
     UploadCsvResponse,
 };
 
-pub const API_BASE: &str = "http://127.0.0.1:8000/api";
+pub const API_BASE: &str = match option_env!("TEINOR_API_BASE") {
+    Some(value) => value,
+    None => "http://127.0.0.1:8000/api",
+};
 
 async fn parse_json<T: serde::de::DeserializeOwned>(
     resp: gloo_net::http::Response,
@@ -258,6 +261,21 @@ pub async fn create_saved_query(
 ) -> Result<SavedQueryRecord, String> {
     post_json(
         "/saved-queries",
+        &json!({ "name": name, "folder": folder, "description": description, "sql": sql }),
+        "ACCOUNTADMIN",
+    )
+    .await
+}
+
+pub async fn update_saved_query(
+    id: i64,
+    name: &str,
+    folder: &str,
+    description: &str,
+    sql: &str,
+) -> Result<SavedQueryRecord, String> {
+    put_json(
+        &format!("/saved-queries/{id}"),
         &json!({ "name": name, "folder": folder, "description": description, "sql": sql }),
         "ACCOUNTADMIN",
     )

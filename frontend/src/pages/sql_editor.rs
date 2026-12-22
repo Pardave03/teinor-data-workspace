@@ -120,7 +120,6 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         .map(|t| t.tables_for(&props.schema_context).to_vec())
         .unwrap_or_default();
 
-    let can_write = matches!(props.active_role.as_str(), "ACCOUNTADMIN" | "DATA_ENGINEER");
 
     let chart_data: Vec<LabelValueItem> = result
         .as_ref()
@@ -150,12 +149,12 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                 <div>
                     <div class="page-title-row">
                         <h1 class="page-title">{ &props.title }</h1>
-                        <span class={if can_write { "pill pill-ok" } else { "pill pill-muted" }}>
-                            { if can_write { "SELECT / CREATE / INSERT / UPDATE / DELETE" } else { "Solo lectura · SELECT / WITH" } }
+                        <span class="pill pill-muted">
+                            { "Solo lectura · SELECT / WITH" }
                         </span>
                     </div>
                     <p class="page-desc">
-                        { "Cada pestaña SQL conserva su propio contexto de base de datos y esquema (afecta realmente la resolución de tablas y la creación con CREATE TABLE)." }
+                        { "Las consultas ejecutadas desde este editor son de solo lectura. Las capas Bronze, Silver y Gold son etiquetas lógicas de SQLite." }
                     </p>
                 </div>
                 <div class="row-gap">
@@ -184,7 +183,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                     <div class="row-gap" style="gap: 12px;">
                         <div class="row-gap" style="gap: 6px;">
                             <span style="font-size: 11px; color: var(--text-muted); font-weight: 700;">{ "BASE:" }</span>
-                            <span class="pill pill-muted mono">{ "teinor_rust.db (SQLite)" }</span>
+                            <span class="pill pill-muted mono">{ "teinor.db (SQLite)" }</span>
                         </div>
 
                         <div class="row-gap" style="gap: 6px;">
@@ -274,7 +273,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                 class="sql-textarea"
                 value={props.sql.clone()}
                 oninput={on_input}
-                placeholder={format!("Escribe SQL en teinor_rust.db.{} (ej: SELECT * FROM ... o CREATE TABLE nueva (id INTEGER, nombre TEXT);)", props.schema_context)}
+                placeholder={format!("Escribe una consulta SELECT en {} (ej: SELECT * FROM tabla LIMIT 10;)", props.schema_context)}
             />
 
             { if let Some(err) = (*error).as_ref() {

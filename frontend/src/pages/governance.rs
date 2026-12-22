@@ -164,12 +164,15 @@ pub struct GovernancePageProps {
 #[function_component(GovernancePage)]
 pub fn governance_page(props: &GovernancePageProps) -> Html {
     let roles = use_state(Vec::<RbacRoleRecord>::new);
+    let roles_error = use_state(|| None::<String>);
     {
         let roles = roles.clone();
+        let roles_error = roles_error.clone();
         use_effect_with((), move |_| {
             spawn_local(async move {
-                if let Ok(list) = api::get_roles().await {
-                    roles.set(list);
+                match api::get_roles().await {
+                    Ok(list) => roles.set(list),
+                    Err(err) => roles_error.set(Some(err)),
                 }
             });
             || ()
@@ -192,9 +195,11 @@ pub fn governance_page(props: &GovernancePageProps) -> Html {
                         <h1 class="page-title">{ "Horizon Governance & RBAC" }</h1>
                         <span class="pill pill-brand">{ format!("Rol activo: {}", props.active_role) }</span>
                     </div>
-                    <p class="page-desc">{ "Control de acceso real validado en el servidor Rust (cabecera X-Teinor-Role). Cambia de rol para probar restricciones en vivo." }</p>
+                    <p class="page-desc">{ "La API FastAPI actual no implementa RBAC. El selector de rol de la interfaz no cambia permisos del servidor." }</p>
                 </div>
             </div>
+
+            { if let Some(err) = (*roles_error).as_ref() { html! { <div class="alert-err">{ format!("Roles no disponibles desde el backend: {err}") }</div> } } else { html! {} } }
 
             <div class="card">
                 <div class="table-wrap">
@@ -354,15 +359,18 @@ pub struct SavedQueriesProps {
 #[function_component(SavedQueriesPage)]
 pub fn saved_queries_page(props: &SavedQueriesProps) -> Html {
     let queries = use_state(Vec::<SavedQueryRecord>::new);
+    let load_error = use_state(|| None::<String>);
     let tick = use_state(|| 0u32);
 
     {
         let queries = queries.clone();
+        let load_error = load_error.clone();
         let t = *tick;
         use_effect_with(t, move |_| {
             spawn_local(async move {
-                if let Ok(list) = api::get_saved_queries().await {
-                    queries.set(list);
+                match api::get_saved_queries().await {
+                    Ok(list) => { load_error.set(None); queries.set(list); }
+                    Err(err) => load_error.set(Some(err)),
                 }
             });
             || ()
@@ -377,9 +385,11 @@ pub fn saved_queries_page(props: &SavedQueriesProps) -> Html {
                         <h1 class="page-title">{ "Saved Queries" }</h1>
                         <span class="pill pill-ok">{ "Persistente en SQLite" }</span>
                     </div>
-                    <p class="page-desc">{ "Biblioteca centralizada de consultas SQL guardadas en el backend Rust." }</p>
+                    <p class="page-desc">{ "Biblioteca centralizada de consultas SQL guardadas en SQLite a través de FastAPI." }</p>
                 </div>
             </div>
+
+            { if let Some(err) = (*load_error).as_ref() { html! { <div class="alert-err">{ format!("No se pudieron cargar las consultas guardadas: {err}") }</div> } } else { html! {} } }
 
             <div class="grid-2">
                 { for queries.iter().map(|q| {
@@ -387,8 +397,25 @@ pub fn saved_queries_page(props: &SavedQueriesProps) -> Html {
                     let name = q.name.clone();
                     let open_cb = props.on_open_sql.reform(move |_| (sql.clone(), name.clone()));
                     let qid = q.id;
+                    let query_for_edit = q.clone();
                     let tick_c = tick.clone();
                     let notify_c = props.on_notify.clone();
+                    let tick_edit = tick.clone();
+                    let notify_edit = props.on_notify.clone();
+                    let edit_query = Callback::from(move |_| {
+                        let Some(window) = web_sys::window() else { return; };
+                        let Ok(Some(new_name)) = window.prompt_with_message_and_default("Nombre de la consulta", &query_for_edit.name) else { return; };
+                        let Ok(Some(new_sql)) = window.prompt_with_message_and_default("SQL guardado", &query_for_edit.sql) else { return; };
+                        let item = query_for_edit.clone();
+                        let tick_c = tick_edit.clone();
+                        let notify_c = notify_edit.clone();
+                        spawn_local(async move {
+                            match api::update_saved_query(item.id, &new_name, &item.folder, &item.description, &new_sql).await {
+                                Ok(_) => { tick_c.set(*tick_c + 1); notify_c.emit("Consulta actualizada en SQLite.".to_string()); }
+                                Err(err) => notify_c.emit(format!("No se pudo actualizar: {err}")),
+                            }
+                        });
+                    });
                     html! {
                         <div class="card">
                             <div class="card-header">
@@ -396,6 +423,7 @@ pub fn saved_queries_page(props: &SavedQueriesProps) -> Html {
                                 <div class="row-gap" style="gap: 4px;">
                                     <span class="pill pill-muted">{ &q.folder }</span>
                                     <button class="btn btn-soft" style="padding: 3px 9px; font-size: 11.5px;" onclick={open_cb}>{ "Abrir SQL" }</button>
+                                    <button class="btn" style="padding: 3px 9px; font-size: 11.5px;" onclick={edit_query}>{ "Editar" }</button>
                                     <button class="btn btn-danger" style="padding: 3px 7px;" onclick={Callback::from(move |_| {
                                         let tick_c = tick_c.clone();
                                         let notify_c = notify_c.clone();

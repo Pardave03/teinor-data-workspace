@@ -41,3 +41,20 @@ def get_table_details(schema_name: str, table_name: str) -> dict:
         "columns": columns,
         "preview": preview,
     }
+
+
+def get_catalog() -> list[dict]:
+    with get_connection(readonly=True) as conn:
+        rows = conn.execute("""SELECT d.schema_name,d.table_name,d.row_count,COALESCE(m.description,'') AS description,
+            COALESCE(json_extract(m.provenance,'$.owner'),'ACCOUNTADMIN') AS owner,d.created_at
+            FROM datasets_catalog d LEFT JOIN dataset_metadata m ON m.dataset_id=d.id ORDER BY d.schema_name,d.table_name""").fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_catalog(table: str, description: str, owner: str) -> dict:
+    with get_connection() as conn:
+        row = conn.execute("SELECT id,schema_name,table_name,row_count,created_at FROM datasets_catalog WHERE table_name=?", (validate_identifier(table,"tabla"),)).fetchone()
+        if not row:
+            raise HTTPException(404, "Tabla no encontrada.")
+        conn.execute("INSERT INTO dataset_metadata(dataset_id,description,provenance) VALUES(?,?,?) ON CONFLICT(dataset_id) DO UPDATE SET description=excluded.description,provenance=excluded.provenance", (row['id'],description,'{"owner":"'+owner.replace('"','')+'"}'))
+        return {"schema_name":row['schema_name'],"table_name":row['table_name'],"row_count":row['row_count'],"description":description,"owner":owner,"created_at":row['created_at']}

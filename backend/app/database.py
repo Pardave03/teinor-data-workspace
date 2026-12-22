@@ -1,45 +1,116 @@
 import sqlite3
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
-DB_PATH = DATA_DIR / "teinor.db"
+DB_PATH = Path(os.getenv("TEINOR_DB_PATH", str(DATA_DIR / "teinor.db"))).expanduser().resolve()
 
 
 def get_connection(readonly: bool = False) -> sqlite3.Connection:
-    """Retorna una conexión SQLite. Usa mode=ro para consultas de solo lectura."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    """Open SQLite; read-only access never creates directories or files."""
     if readonly:
-        uri = f"file:{DB_PATH}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        if not DB_PATH.is_file():
+            raise FileNotFoundError(f"SQLite database does not exist: {DB_PATH}")
+        conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, check_same_thread=False)
     else:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    if not readonly:
+        conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
-def init_db() -> None:
-    """Crea la base de datos y las tablas de metadatos iniciales si no existen."""
-    with get_connection(readonly=False) as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS datasets_catalog (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                schema_name TEXT NOT NULL,
-                table_name TEXT NOT NULL UNIQUE,
-                row_count INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
+def _migrate_v1(conn: sqlite3.Connection) -> None:
+    """Add catalog metadata and history tables without replacing user data."""
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))" )
+    conn.execute("""CREATE TABLE datasets_catalog_v1 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        schema_name TEXT NOT NULL CHECK(schema_name IN ('bronze','silver','gold')),
+        table_name TEXT NOT NULL,
+        row_count INTEGER NOT NULL DEFAULT 0 CHECK(row_count >= 0),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(schema_name, table_name))""")
+    conn.execute("""INSERT INTO datasets_catalog_v1(id,schema_name,table_name,row_count,created_at,updated_at)
+        SELECT id, CASE WHEN schema_name IN ('bronze','silver','gold') THEN schema_name ELSE 'bronze' END,
+        table_name, row_count, created_at, created_at FROM datasets_catalog""")
+    conn.execute("DROP TABLE datasets_catalog")
+    conn.execute("ALTER TABLE datasets_catalog_v1 RENAME TO datasets_catalog")
+    conn.execute("CREATE INDEX idx_datasets_layer_table ON datasets_catalog(schema_name, table_name)")
+    conn.execute("""CREATE TABLE dataset_columns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        dataset_id INTEGER NOT NULL REFERENCES datasets_catalog(id) ON DELETE CASCADE,
+        column_name TEXT NOT NULL, data_type TEXT NOT NULL DEFAULT 'TEXT', ordinal_position INTEGER NOT NULL,
+        nullable INTEGER NOT NULL DEFAULT 1 CHECK(nullable IN (0,1)), extra_json TEXT,
+        UNIQUE(dataset_id,column_name), UNIQUE(dataset_id,ordinal_position))""")
+    conn.execute("CREATE INDEX idx_dataset_columns_dataset ON dataset_columns(dataset_id, ordinal_position)")
+    conn.execute("""CREATE TABLE dataset_metadata (
+        dataset_id INTEGER PRIMARY KEY REFERENCES datasets_catalog(id) ON DELETE CASCADE,
+        description TEXT NOT NULL DEFAULT '', source_file TEXT, file_size_bytes INTEGER CHECK(file_size_bytes IS NULL OR file_size_bytes >= 0),
+        loaded_at TEXT, provenance TEXT NOT NULL DEFAULT '{}')""")
+    conn.execute("""CREATE TABLE upload_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, dataset_id INTEGER REFERENCES datasets_catalog(id) ON DELETE SET NULL,
+        file_name TEXT NOT NULL, schema_name TEXT NOT NULL, table_name TEXT NOT NULL,
+        operation TEXT NOT NULL CHECK(operation IN ('append','replace')), rows_processed INTEGER NOT NULL DEFAULT 0,
+        rows_inserted INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL CHECK(status IN ('Success','Failed')),
+        error_message TEXT, executed_at TEXT NOT NULL DEFAULT (datetime('now')))""")
+    conn.execute("CREATE INDEX idx_upload_history_executed ON upload_history(id DESC)")
+    conn.execute("CREATE INDEX idx_upload_history_dataset ON upload_history(dataset_id)")
+    # Existing history already contains the requested fields; add migration index only.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_query_history_executed ON query_history(id DESC)")
+    conn.execute("""CREATE TABLE saved_queries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, folder TEXT NOT NULL DEFAULT 'General',
+        description TEXT NOT NULL DEFAULT '', sql TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))""")
+    conn.execute("CREATE INDEX idx_saved_queries_updated ON saved_queries(updated_at DESC)")
+    conn.execute("INSERT INTO schema_migrations(version) VALUES (1)")
 
-            CREATE TABLE IF NOT EXISTS query_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                query_text TEXT NOT NULL,
-                status TEXT NOT NULL,
-                duration_ms REAL NOT NULL DEFAULT 0,
-                rows_returned INTEGER NOT NULL DEFAULT 0,
-                error_message TEXT,
-                executed_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-            """
-        )
-        conn.commit()
+
+def _migrate_v2(conn: sqlite3.Connection) -> None:
+    """Backfill column metadata for datasets that predate the metadata tables."""
+    for dataset in conn.execute("SELECT id,table_name FROM datasets_catalog").fetchall():
+        exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (dataset['table_name'],)).fetchone()
+        if not exists:
+            continue
+        info = conn.execute(f'PRAGMA table_info("{dataset["table_name"]}")').fetchall()
+        for pos, col in enumerate(info):
+            conn.execute("INSERT OR IGNORE INTO dataset_columns(dataset_id,column_name,data_type,ordinal_position,nullable) VALUES(?,?,?,?,?)",
+                         (dataset['id'], col['name'], col['type'] or 'TEXT', pos, 0 if col['notnull'] else 1))
+        conn.execute("INSERT OR IGNORE INTO dataset_metadata(dataset_id) VALUES(?)", (dataset['id'],))
+    conn.execute("INSERT INTO schema_migrations(version) VALUES (2)")
+
+
+def init_db() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with get_connection() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS datasets_catalog (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, schema_name TEXT NOT NULL,
+            table_name TEXT NOT NULL UNIQUE, row_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')))""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS query_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, query_text TEXT NOT NULL, status TEXT NOT NULL,
+            duration_ms REAL NOT NULL DEFAULT 0, rows_returned INTEGER NOT NULL DEFAULT 0,
+            error_message TEXT, executed_at TEXT NOT NULL DEFAULT (datetime('now')))""")
+        conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))")
+        applied = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+        if 1 not in applied:
+            # DDL and data copy run atomically; rollback leaves the original catalog intact.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _migrate_v1(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            applied.add(1)
+        if 2 not in applied:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _migrate_v2(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise

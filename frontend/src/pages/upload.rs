@@ -28,11 +28,13 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
 
     {
         let history = history.clone();
+        let error = error.clone();
         let tick = *reload_tick;
         use_effect_with(tick, move |_| {
             spawn_local(async move {
-                if let Ok(items) = api::get_import_history().await {
-                    history.set(items);
+                match api::get_import_history().await {
+                    Ok(items) => history.set(items),
+                    Err(err) => error.set(Some(err)),
                 }
             });
             || ()
@@ -122,6 +124,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
 
     html! {
         <div class="page-container">
+            { if let Some(err) = (*error).as_ref() { html! { <div class="alert-err">{ err }</div> } } else { html! {} } }
             <div class="page-header">
                 <div>
                     <div class="page-title-row">
@@ -129,7 +132,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                         <span class="pill pill-brand">{ format!("Rol: {}", props.active_role) }</span>
                         <span class="pill pill-ok">{ "Time Travel automático" }</span>
                     </div>
-                    <p class="page-desc">{ "Carga archivos CSV hacia las capas Bronze, Silver o Gold; cada carga registra Copy History y snapshot de Time Travel." }</p>
+                    <p class="page-desc">{ "Carga CSV en las capas lógicas Bronze, Silver o Gold. Cada operación actualiza SQLite y queda registrada en el historial de cargas." }</p>
                 </div>
             </div>
 
@@ -197,8 +200,8 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                                     })
                                 }}
                             >
-                                <option value="replace">{ "replace (reemplazar + snapshot)" }</option>
-                                <option value="append">{ "append (añadir filas + snapshot)" }</option>
+                                <option value="replace">{ "replace (reemplazar tabla)" }</option>
+                                <option value="append">{ "append (añadir filas)" }</option>
                             </select>
                         </div>
                     </div>
