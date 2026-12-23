@@ -75,7 +75,7 @@ pub fn home_page(props: &HomePageProps) -> Html {
                         } }
                     </div>
                     <p class="page-desc">
-                        { "Panel principal conectado a tu API en Rust (Axum + SQLite) desde interfaz WebAssembly en Rust." }
+                        { "Panel conectado a la API FastAPI (Python + SQLite) desde el frontend Rust + Yew + WebAssembly." }
                     </p>
                 </div>
                 <div class="row-gap">
@@ -109,7 +109,7 @@ pub fn home_page(props: &HomePageProps) -> Html {
                 <div class="kpi-card">
                     <span class="kpi-label">{ "Stack activo" }</span>
                     <span class="kpi-value">{ if db_ok { "Operativo" } else { "Offline" } }</span>
-                    <span class="kpi-hint">{ "Rust Back (Axum) + Rust Front (WASM)" }</span>
+                    <span class="kpi-hint">{ "FastAPI + SQLite · Rust / Yew / WASM" }</span>
                 </div>
             </div>
 

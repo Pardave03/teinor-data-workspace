@@ -1,16 +1,17 @@
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.data import DatabaseTreeResponse, TableDetailResponse
 from app.database import get_connection
 from app.services.database_service import get_database_tree, get_table_details, get_catalog, update_catalog
+from app.services.dataset_identity import ensure_dataset_binding, ensure_new_dataset_name
 
 router = APIRouter(prefix="/api/databases", tags=["Databases"])
 catalog_router = APIRouter(prefix="/api/catalog", tags=["Catalog"])
 
 class ColumnDefinition(BaseModel):
-    name: str
-    type: str = "TEXT"
+    name: str = Field(min_length=1, max_length=255)
+    type: str = Field(default="TEXT", min_length=1, max_length=20)
 
 class CreateTableRequest(BaseModel):
     schema_name: str
@@ -33,20 +34,28 @@ def create_table(payload: CreateTableRequest):
         if name in seen: raise HTTPException(400, "Nombres de columna duplicados.")
         seen.add(name); columns.append((name,typ))
     with get_connection() as conn:
-        if conn.execute("SELECT 1 FROM datasets_catalog WHERE table_name=?", (table,)).fetchone():
-            raise HTTPException(409, "El nombre físico de tabla ya existe en SQLite.")
         conn.execute("BEGIN IMMEDIATE")
+        ensure_new_dataset_name(conn, table)
         ddl = ", ".join(f'"{name}" {typ}' for name,typ in columns)
         conn.execute(f'CREATE TABLE "{table}" ({ddl})')
         cur = conn.execute("INSERT INTO datasets_catalog(schema_name,table_name,row_count) VALUES(?,?,0)", (schema,table))
         dataset_id = cur.lastrowid
         conn.executemany("INSERT INTO dataset_columns(dataset_id,column_name,data_type,ordinal_position,nullable) VALUES(?,?,?,?,1)", [(dataset_id,n,t,i) for i,(n,t) in enumerate(columns)])
         conn.execute("INSERT INTO dataset_metadata(dataset_id,description) VALUES(?,?)", (dataset_id,payload.description))
+        ensure_dataset_binding(conn, schema, table)
         return {"schema_name":schema,"table_name":table,"columns":[{"name":n,"type":t} for n,t in columns]}
 
 class CatalogUpdate(BaseModel):
     description: str = ""
-    owner: str = "ACCOUNTADMIN"
+    owner: str = Field(default="ACCOUNTADMIN", min_length=1, max_length=200)
+
+    @field_validator("owner")
+    @classmethod
+    def validate_owner(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("El owner debe ser un texto no vacío.")
+        return value
 
 @catalog_router.get("")
 def catalog():

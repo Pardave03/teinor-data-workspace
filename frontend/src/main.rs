@@ -24,7 +24,8 @@ use crate::pages::pipelines::PipelinesPage;
 use crate::pages::sql_editor::SqlEditorPage;
 use crate::pages::upload::UploadPage;
 
-const KEY_THEME: &str = "teinor_rust_dark_mode";
+// Reset the legacy dark-theme preference once so existing installs start on the restored light UI.
+const KEY_THEME: &str = "teinor_rust_theme_v2_dark";
 const KEY_ROLE: &str = "teinor_rust_active_role";
 
 #[function_component(App)]
@@ -36,7 +37,7 @@ fn app() -> Html {
 
     let sidebar_collapsed = use_state(|| false);
     let focus_mode = use_state(|| false);
-    let dark_mode = use_state(|| LocalStorage::get::<bool>(KEY_THEME).unwrap_or(true));
+    let dark_mode = use_state(|| LocalStorage::get::<bool>(KEY_THEME).unwrap_or(false));
     let active_role = use_state(|| {
         LocalStorage::get::<String>(KEY_ROLE).unwrap_or_else(|_| "ACCOUNTADMIN".to_string())
     });

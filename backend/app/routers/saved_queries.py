@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from app.database import get_connection
 
 router = APIRouter(prefix="/api/saved-queries", tags=["Saved Queries"])
@@ -9,6 +9,21 @@ class SavedQueryIn(BaseModel):
     folder: str = "General"
     description: str = ""
     sql: str = Field(min_length=1)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("El nombre no puede estar vacío.")
+        return value
+
+    @field_validator("sql")
+    @classmethod
+    def validate_sql(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("La consulta SQL no puede estar vacía.")
+        return value
 
 @router.get("")
 def list_saved_queries():

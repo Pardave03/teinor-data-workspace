@@ -2,6 +2,7 @@ from typing import Optional
 
 from app.database import get_connection
 from app.services.upload_service import validate_identifier
+from app.services.dataset_identity import ensure_dataset_binding
 
 
 def _pick_column(columns: set[str], candidates: list[str]) -> Optional[str]:
@@ -14,8 +15,10 @@ def _pick_column(columns: set[str], candidates: list[str]) -> Optional[str]:
 def get_dashboard_summary(table_name: Optional[str] = None) -> dict:
     with get_connection(readonly=True) as conn:
         catalog = conn.execute(
-            "SELECT table_name, row_count FROM datasets_catalog ORDER BY id DESC"
+            "SELECT schema_name, table_name, row_count FROM datasets_catalog ORDER BY id DESC"
         ).fetchall()
+        for item in catalog:
+            ensure_dataset_binding(conn, item["schema_name"], item["table_name"])
 
         total_tables = len(catalog)
         total_records = sum(int(r["row_count"] or 0) for r in catalog)
@@ -38,8 +41,8 @@ def get_dashboard_summary(table_name: Optional[str] = None) -> dict:
             else catalog[0]["table_name"]
         )
 
-        exists = any(r["table_name"] == target for r in catalog)
-        if not exists:
+        target_record = next((r for r in catalog if r["table_name"].casefold() == target.casefold()), None)
+        if target_record is None:
             return {
                 "total_tables": total_tables,
                 "total_records": total_records,
@@ -50,6 +53,8 @@ def get_dashboard_summary(table_name: Optional[str] = None) -> dict:
                 "sales_by_category": [],
                 "top_products": [],
             }
+
+        target = ensure_dataset_binding(conn, target_record["schema_name"], target_record["table_name"])
 
         cols_info = conn.execute(f'PRAGMA table_info("{target}")').fetchall()
         cols = {r["name"].lower(): r["name"] for r in cols_info}

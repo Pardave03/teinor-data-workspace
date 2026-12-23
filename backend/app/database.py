@@ -1,14 +1,21 @@
 import sqlite3
 import os
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 DB_PATH = Path(os.getenv("TEINOR_DB_PATH", str(DATA_DIR / "teinor.db"))).expanduser().resolve()
 
 
-def get_connection(readonly: bool = False) -> sqlite3.Connection:
-    """Open SQLite; read-only access never creates directories or files."""
+@contextmanager
+def get_connection(readonly: bool = False) -> Iterator[sqlite3.Connection]:
+    """Yield a configured SQLite connection and always close it on context exit.
+
+    Writable contexts commit on success and roll back on any exception. Read-only
+    contexts use SQLite's URI ``mode=ro`` and never create a missing database.
+    """
     if readonly:
         if not DB_PATH.is_file():
             raise FileNotFoundError(f"SQLite database does not exist: {DB_PATH}")
@@ -16,11 +23,21 @@ def get_connection(readonly: bool = False) -> sqlite3.Connection:
     else:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    if not readonly:
-        conn.execute("PRAGMA busy_timeout = 5000")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        if not readonly:
+            conn.execute("PRAGMA busy_timeout = 5000")
+        yield conn
+        if not readonly:
+            conn.commit()
+    except BaseException:
+        try:
+            conn.rollback()
+        finally:
+            raise
+    finally:
+        conn.close()
 
 
 def _migrate_v1(conn: sqlite3.Connection) -> None:

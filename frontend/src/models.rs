@@ -153,7 +153,7 @@ pub struct ImportHistoryItem {
     pub rows_inserted: i64,
     pub mode: String,
     pub status: String,
-    pub role_used: String,
+    pub error_message: Option<String>,
     pub created_at: String,
 }
 

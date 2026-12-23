@@ -130,7 +130,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                     <div class="page-title-row">
                         <h1 class="page-title">{ "Ingestion · Add data (CSV)" }</h1>
                         <span class="pill pill-brand">{ format!("Rol: {}", props.active_role) }</span>
-                        <span class="pill pill-ok">{ "Time Travel automático" }</span>
+                        <span class="pill pill-ok">{ "Historial persistente" }</span>
                     </div>
                     <p class="page-desc">{ "Carga CSV en las capas lógicas Bronze, Silver o Gold. Cada operación actualiza SQLite y queda registrada en el historial de cargas." }</p>
                 </div>
@@ -264,7 +264,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                                         <th>{ "Destino" }</th>
                                         <th>{ "Modo" }</th>
                                         <th>{ "Filas" }</th>
-                                        <th>{ "Rol" }</th>
+                                        <th>{ "Estado / detalle" }</th>
                                         <th>{ "Fecha" }</th>
                                     </tr>
                                 </thead>
@@ -275,7 +275,10 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                                             <td class="mono">{ format!("{}.{}", h.schema_name, h.table_name) }</td>
                                             <td><span class="pill pill-muted">{ &h.mode }</span></td>
                                             <td>{ h.rows_inserted }</td>
-                                            <td><span class="pill pill-brand">{ &h.role_used }</span></td>
+                                            <td title={h.error_message.clone().unwrap_or_default()}>
+                                                <span class={if h.status == "Success" { "pill pill-ok" } else { "pill pill-err" }}>{ &h.status }</span>
+                                                { if let Some(detail) = h.error_message.as_ref() { html! { <div class="kpi-hint">{ detail }</div> } } else { html! {} } }
+                                            </td>
                                             <td>{ &h.created_at }</td>
                                         </tr>
                                     }) }
