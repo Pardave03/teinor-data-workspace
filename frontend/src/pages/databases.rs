@@ -1,549 +1,494 @@
+use std::collections::BTreeSet;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{HtmlInputElement, HtmlSelectElement};
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::api;
+use crate::components::data_grid::DataGrid;
+use crate::components::icons::{
+    icon_alert, icon_chevron_down, icon_chevron_right, icon_columns, icon_dashboard,
+    icon_database, icon_download, icon_play, icon_refresh, icon_search, icon_table, icon_upload,
+};
 use crate::models::{
-    json_cell_to_string, ColumnInfo, DatabaseTreeResponse, TableDetailResponse, TableSnapshotItem,
+    format_int_commas, trigger_csv_download, DatabaseTreeResponse, TableDetailResponse,
 };
 
 #[derive(Properties, PartialEq)]
 pub struct DatabasesPageProps {
     pub db_tree: Option<DatabaseTreeResponse>,
-    pub filter_schema: Option<String>,
-    pub active_role: String,
+    pub selected_table: Option<(String, String)>,
+    pub on_select_table: Callback<Option<(String, String)>>,
     pub on_refresh: Callback<()>,
-    pub on_open_table: Callback<(String, String)>,
     pub on_open_sql: Callback<(String, String)>,
+    pub on_open_dashboard: Callback<String>,
+    pub on_navigate_upload: Callback<()>,
     pub on_notify: Callback<String>,
 }
 
 #[function_component(DatabasesPage)]
 pub fn databases_page(props: &DatabasesPageProps) -> Html {
-    let modal_open = use_state(|| false);
-    let new_schema = use_state(|| props.filter_schema.clone().unwrap_or_else(|| "bronze".to_string()));
-    let new_table = use_state(String::new);
-    let new_desc = use_state(String::new);
-    let new_cols = use_state(|| {
-        vec![
-            ColumnInfo { name: "id".to_string(), col_type: "INTEGER".to_string() },
-            ColumnInfo { name: "nombre".to_string(), col_type: "TEXT".to_string() },
-            ColumnInfo { name: "monto".to_string(), col_type: "REAL".to_string() },
-        ]
+    let search = use_state(String::new);
+    let open_schemas = use_state(|| {
+        let mut s = BTreeSet::new();
+        s.insert("bronze".to_string());
+        s.insert("silver".to_string());
+        s.insert("gold".to_string());
+        s
     });
-    let create_err = use_state(|| None::<String>);
-    let creating = use_state(|| false);
-
-    let on_create_submit = {
-        let new_schema = new_schema.clone();
-        let new_table = new_table.clone();
-        let new_desc = new_desc.clone();
-        let new_cols = new_cols.clone();
-        let role = props.active_role.clone();
-        let modal_open = modal_open.clone();
-        let create_err = create_err.clone();
-        let creating = creating.clone();
-        let on_refresh = props.on_refresh.clone();
-        let on_open_table = props.on_open_table.clone();
-        let on_notify = props.on_notify.clone();
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            let sc = (*new_schema).clone();
-            let tb = (*new_table).clone();
-            let ds = (*new_desc).clone();
-            let cols: Vec<ColumnInfo> = (*new_cols)
-                .iter()
-                .filter(|c| !c.name.trim().is_empty())
-                .cloned()
-                .collect();
-            let role = role.clone();
-            let modal_open = modal_open.clone();
-            let create_err = create_err.clone();
-            let creating = creating.clone();
-            let on_refresh = on_refresh.clone();
-            let on_open_table = on_open_table.clone();
-            let on_notify = on_notify.clone();
-            let tb_clear = new_table.clone();
-            spawn_local(async move {
-                creating.set(true);
-                create_err.set(None);
-                match api::create_table(&sc, &tb, &ds, cols, &role).await {
-                    Ok(res) => {
-                        tb_clear.set(String::new());
-                        modal_open.set(false);
-                        on_refresh.emit(());
-                        on_notify.emit(format!("Tabla {}.{} creada.", res.schema_name, res.table_name));
-                        on_open_table.emit((res.schema_name, res.table_name));
-                    }
-                    Err(err) => create_err.set(Some(err)),
-                }
-                creating.set(false);
-            });
-        })
-    };
-
-    let schemas_to_show: Vec<&str> = match props.filter_schema.as_deref() {
-        Some("bronze") => vec!["bronze"],
-        Some("silver") => vec!["silver"],
-        Some("gold") => vec!["gold"],
-        _ => vec!["bronze", "silver", "gold"],
-    };
-
-    let heading = match props.filter_schema.as_deref() {
-        Some(s) => format!("Esquema {}", s.to_uppercase()),
-        None => "Databases & Medallion Schemas".to_string(),
-    };
-
-    html! {
-        <div class="page-container">
-            <div class="page-header">
-                <div>
-                    <div class="page-title-row">
-                        <h1 class="page-title">{ heading }</h1>
-                        <span class="pill pill-ok">{ "SQLite · Time Travel" }</span>
-                    </div>
-                    <p class="page-desc">{ "Crea tablas nuevas, sube CSV en Ingestion o explora tus capas Bronze, Silver y Gold." }</p>
-                </div>
-                <div class="row-gap">
-                    <button class="btn" onclick={props.on_refresh.reform(|_| ())}>{ "↻ Actualizar" }</button>
-                    <button class="btn btn-primary" onclick={{
-                        let modal_open = modal_open.clone();
-                        let create_err = create_err.clone();
-                        Callback::from(move |_| { create_err.set(None); modal_open.set(true); })
-                    }}>{ "+ Nueva tabla" }</button>
-                </div>
-            </div>
-
-            <div class="grid-3">
-                { for schemas_to_show.into_iter().map(|schema| {
-                    let tables = props
-                        .db_tree
-                        .as_ref()
-                        .map(|t| t.tables_for(schema).to_vec())
-                        .unwrap_or_default();
-                    let pill_cls = match schema {
-                        "bronze" => "pill pill-warn",
-                        "gold" => "pill pill-ok",
-                        _ => "pill pill-muted",
-                    };
-                    html! {
-                        <div class="card">
-                            <div class="card-header">
-                                <span class={pill_cls}>{ schema.to_uppercase() }</span>
-                                <span class="pill pill-muted">{ format!("{} tablas", tables.len()) }</span>
-                            </div>
-                            <div class="card-body" style="display: flex; flex-direction: column; gap: 8px;">
-                                { if tables.is_empty() {
-                                    html! { <div class="kpi-hint">{ "Sin tablas en este esquema." }</div> }
-                                } else {
-                                    html! {
-                                        <>
-                                            { for tables.into_iter().map(|tbl| {
-                                                let s1 = schema.to_string();
-                                                let t1 = tbl.clone();
-                                                let open_cb = props.on_open_table.reform(move |_| (s1.clone(), t1.clone()));
-                                                let t2 = tbl.clone();
-                                                let sql_cb = props.on_open_sql.reform(move |_| {
-                                                    (format!("SELECT * FROM {t2} LIMIT 50;"), format!("{t2}.sql"))
-                                                });
-                                                html! {
-                                                    <div class="row-between" style="padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;">
-                                                        <span class="mono" style="font-weight: 600; font-size: 12.5px;">{ &tbl }</span>
-                                                        <div class="row-gap" style="gap: 4px;">
-                                                            <button class="btn" style="padding: 4px 8px; font-size: 11.5px;" onclick={open_cb}>{ "Explorar" }</button>
-                                                            <button class="btn btn-soft" style="padding: 4px 8px; font-size: 11.5px;" onclick={sql_cb}>{ "SQL" }</button>
-                                                        </div>
-                                                    </div>
-                                                }
-                                            }) }
-                                        </>
-                                    }
-                                } }
-                            </div>
-                        </div>
-                    }
-                }) }
-            </div>
-
-            { if *modal_open {
-                html! {
-                    <div class="modal-backdrop" onclick={{
-                        let modal_open = modal_open.clone();
-                        Callback::from(move |_| modal_open.set(false))
-                    }}>
-                        <form class="modal-card" style="width: 560px;" onsubmit={on_create_submit} onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                            <div class="row-between">
-                                <strong style="font-size: 15px;">{ "Crear nueva tabla en SQLite" }</strong>
-                                <button type="button" class="icon-btn" onclick={{
-                                    let modal_open = modal_open.clone();
-                                    Callback::from(move |_| modal_open.set(false))
-                                }}>{ "×" }</button>
-                            </div>
-
-                            { if let Some(err) = (*create_err).as_ref() {
-                                html! { <div class="alert-err">{ err }</div> }
-                            } else { html! {} } }
-
-                            <div class="grid-2" style="gap: 10px;">
-                                <select class="select" value={(*new_schema).clone()} onchange={{
-                                    let s = new_schema.clone();
-                                    Callback::from(move |e: Event| { if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() { s.set(el.value()); } })
-                                }}>
-                                    <option value="bronze">{ "Esquema: bronze" }</option>
-                                    <option value="silver">{ "Esquema: silver" }</option>
-                                    <option value="gold">{ "Esquema: gold" }</option>
-                                </select>
-                                <input class="input mono" type="text" required=true placeholder="Nombre de tabla (ej. clientes)" value={(*new_table).clone()} oninput={{
-                                    let s = new_table.clone();
-                                    Callback::from(move |e: InputEvent| { if let Some(el) = e.target_dyn_into::<HtmlInputElement>() { s.set(el.value()); } })
-                                }} />
-                            </div>
-
-                            <input class="input" type="text" placeholder="Descripción (opcional)" value={(*new_desc).clone()} oninput={{
-                                let s = new_desc.clone();
-                                Callback::from(move |e: InputEvent| { if let Some(el) = e.target_dyn_into::<HtmlInputElement>() { s.set(el.value()); } })
-                            }} />
-
-                            <div style="display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto;">
-                                <div class="row-between">
-                                    <span style="font-size: 12px; font-weight: 600;">{ "Columnas" }</span>
-                                    <button type="button" class="btn btn-soft" style="padding: 3px 9px; font-size: 11.5px;" onclick={{
-                                        let new_cols = new_cols.clone();
-                                        Callback::from(move |_| {
-                                            let mut next = (*new_cols).clone();
-                                            let idx = next.len() + 1;
-                                            next.push(ColumnInfo { name: format!("columna_{idx}"), col_type: "TEXT".to_string() });
-                                            new_cols.set(next);
-                                        })
-                                    }}>{ "+ Agregar columna" }</button>
-                                </div>
-                                { for new_cols.iter().enumerate().map(|(idx, col)| {
-                                    let cols_name = new_cols.clone();
-                                    let cols_type = new_cols.clone();
-                                    let cols_del = new_cols.clone();
-                                    html! {
-                                        <div class="row-gap">
-                                            <input
-                                                class="input mono"
-                                                style="flex: 1;"
-                                                type="text"
-                                                required=true
-                                                value={col.name.clone()}
-                                                oninput={Callback::from(move |e: InputEvent| {
-                                                    if let Some(el) = e.target_dyn_into::<HtmlInputElement>() {
-                                                        let mut next = (*cols_name).clone();
-                                                        if let Some(c) = next.get_mut(idx) {
-                                                            c.name = el.value();
-                                                        }
-                                                        cols_name.set(next);
-                                                    }
-                                                })}
-                                            />
-                                            <select
-                                                class="select"
-                                                style="width: 130px;"
-                                                value={col.col_type.clone()}
-                                                onchange={Callback::from(move |e: Event| {
-                                                    if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
-                                                        let mut next = (*cols_type).clone();
-                                                        if let Some(c) = next.get_mut(idx) {
-                                                            c.col_type = el.value();
-                                                        }
-                                                        cols_type.set(next);
-                                                    }
-                                                })}
-                                            >
-                                                <option value="TEXT">{ "TEXT" }</option>
-                                                <option value="INTEGER">{ "INTEGER" }</option>
-                                                <option value="REAL">{ "REAL" }</option>
-                                            </select>
-                                            <button
-                                                type="button"
-                                                class="btn btn-danger"
-                                                style="padding: 6px 9px;"
-                                                onclick={Callback::from(move |_| {
-                                                    let mut next = (*cols_del).clone();
-                                                    if next.len() > 1 {
-                                                        next.remove(idx);
-                                                        cols_del.set(next);
-                                                    }
-                                                })}
-                                            >{ "×" }</button>
-                                        </div>
-                                    }
-                                }) }
-                            </div>
-
-                            <div class="row-gap" style="justify-content: flex-end;">
-                                <button type="button" class="btn" onclick={{
-                                    let modal_open = modal_open.clone();
-                                    Callback::from(move |_| modal_open.set(false))
-                                }}>{ "Cancelar" }</button>
-                                <button type="submit" class="btn btn-primary" disabled={*creating}>
-                                    { if *creating { "Creando..." } else { "Crear tabla" } }
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                }
-            } else { html! {} } }
-        </div>
-    }
-}
-
-#[derive(Properties, PartialEq)]
-pub struct TableExplorerProps {
-    pub schema: String,
-    pub table: String,
-    pub active_role: String,
-    pub on_open_sql: Callback<(String, String)>,
-    pub on_refresh_db: Callback<()>,
-    pub on_notify: Callback<String>,
-}
-
-#[function_component(TableExplorerPage)]
-pub fn table_explorer_page(props: &TableExplorerProps) -> Html {
     let detail = use_state(|| None::<TableDetailResponse>);
-    let snapshots = use_state(Vec::<TableSnapshotItem>::new);
-    let loading = use_state(|| true);
-    let error = use_state(|| None::<String>);
-    let reload_tick = use_state(|| 0u32);
-
-    let clone_schema = use_state(|| "silver".to_string());
-    let clone_name = use_state(|| format!("{}_clone", props.table));
+    let loading_detail = use_state(|| false);
+    let detail_error = use_state(|| None::<String>);
+    let active_tab = use_state(|| "columns"); // "columns" | "preview"
 
     {
-        let schema = props.schema.clone();
-        let table = props.table.clone();
-        let tick = *reload_tick;
+        let selected = props.selected_table.clone();
         let detail = detail.clone();
-        let snapshots = snapshots.clone();
-        let loading = loading.clone();
-        let error = error.clone();
-        use_effect_with((schema.clone(), table.clone(), tick), move |_| {
-            spawn_local(async move {
-                loading.set(true);
-                error.set(None);
-                match api::get_table_details(&schema, &table).await {
-                    Ok(d) => detail.set(Some(d)),
-                    Err(e) => error.set(Some(e)),
-                }
-                if let Ok(snaps) = api::get_table_snapshots(&table).await {
-                    snapshots.set(snaps);
-                }
-                loading.set(false);
-            });
+        let loading_detail = loading_detail.clone();
+        let detail_error = detail_error.clone();
+        let active_tab = active_tab.clone();
+        use_effect_with(selected, move |sel| {
+            if let Some((schema, table)) = sel.clone() {
+                spawn_local(async move {
+                    loading_detail.set(true);
+                    detail_error.set(None);
+                    match api::get_table_details(&schema, &table).await {
+                        Ok(d) => detail.set(Some(d)),
+                        Err(e) => {
+                            detail.set(None);
+                            detail_error.set(Some(e));
+                        }
+                    }
+                    active_tab.set("columns");
+                    loading_detail.set(false);
+                });
+            } else {
+                detail.set(None);
+                detail_error.set(None);
+            }
             || ()
         });
     }
 
-    let sql_btn_cb = {
-        let tbl = props.table.clone();
-        props.on_open_sql.reform(move |_| {
-            (
-                format!("SELECT *\nFROM {tbl}\nLIMIT 50;"),
-                format!("{tbl}_preview.sql"),
-            )
-        })
-    };
-
-    let on_clone = {
-        let src_schema = props.schema.clone();
-        let src_table = props.table.clone();
-        let role = props.active_role.clone();
-        let clone_schema = clone_schema.clone();
-        let clone_name = clone_name.clone();
-        let error = error.clone();
-        let on_refresh_db = props.on_refresh_db.clone();
-        let on_notify = props.on_notify.clone();
-        Callback::from(move |e: SubmitEvent| {
-            e.prevent_default();
-            let src_schema = src_schema.clone();
-            let src_table = src_table.clone();
-            let role = role.clone();
-            let tgt_schema = (*clone_schema).clone();
-            let tgt_name = (*clone_name).clone();
-            let error = error.clone();
-            let on_refresh_db = on_refresh_db.clone();
-            let on_notify = on_notify.clone();
-            spawn_local(async move {
-                error.set(None);
-                match api::clone_table(&src_schema, &src_table, &tgt_schema, &tgt_name, &role).await {
-                    Ok(res) => {
-                        on_refresh_db.emit(());
-                        on_notify.emit(format!("Clonado en {} ({} filas)", res.target, res.row_count));
-                    }
-                    Err(err) => error.set(Some(err)),
-                }
-            });
-        })
-    };
+    let term = search.trim().to_lowercase();
+    let all_tables = props
+        .db_tree
+        .as_ref()
+        .map(DatabaseTreeResponse::all_qualified)
+        .unwrap_or_default();
 
     html! {
-        <div class="page-container">
-            <div class="page-header">
-                <div>
-                    <div class="page-title-row">
-                        <h1 class="page-title mono">{ format!("{}.{}", props.schema, props.table) }</h1>
-                        { if let Some(d) = (*detail).as_ref() {
-                            html! { <span class="pill pill-brand">{ format!("{} filas · {} columnas", d.row_count, d.columns.len()) }</span> }
-                        } else { html! {} } }
+        <div class="db-split">
+            <aside class="db-tree-pane">
+                <div class="panel-header">
+                    <span class="panel-title">{ "Explorador de Datos" }</span>
+                    <div class="row" style="gap: 2px;">
+                        <button
+                            class="icon-btn icon-btn-sm"
+                            title="Actualizar catálogo"
+                            onclick={props.on_refresh.reform(|_| ())}
+                        >
+                            { icon_refresh(13) }
+                        </button>
                     </div>
-                    <p class="page-desc">{ "Inspección de esquema, muestra de datos, Time Travel (snapshots) y clonado rápido." }</p>
                 </div>
-                <button class="btn btn-primary" onclick={sql_btn_cb}>{ "{ } Consultar en SQL" }</button>
-            </div>
 
-            { if let Some(err) = (*error).as_ref() {
-                html! { <div class="alert-err">{ err }</div> }
-            } else { html! {} } }
+                <div class="tree-search">
+                    <div class="search-wrap">
+                        <span class="search-icon">{ icon_search(12) }</span>
+                        <input
+                            class="input input-sm"
+                            type="text"
+                            placeholder="Buscar esquemas o tablas…"
+                            value={(*search).clone()}
+                            oninput={{
+                                let search = search.clone();
+                                Callback::from(move |e: InputEvent| {
+                                    if let Some(el) = e.target_dyn_into::<HtmlInputElement>() {
+                                        search.set(el.value());
+                                    }
+                                })
+                            }}
+                        />
+                    </div>
+                </div>
 
-            { if *loading {
-                html! { <div class="card"><div class="card-body">{ "Cargando tabla..." }</div></div> }
-            } else if let Some(d) = (*detail).as_ref() {
-                html! {
-                    <>
-                        <div class="grid-2">
-                            <div class="card">
-                                <div class="card-header"><span>{ "Columnas" }</span></div>
-                                <div class="table-wrap">
-                                    <table class="data-table">
-                                        <thead><tr><th>{ "Columna" }</th><th>{ "Tipo SQLite" }</th></tr></thead>
-                                        <tbody>
-                                            { for d.columns.iter().map(|c| html! {
-                                                <tr>
-                                                    <td class="mono">{ &c.name }</td>
-                                                    <td><span class="pill pill-muted">{ &c.col_type }</span></td>
-                                                </tr>
-                                            }) }
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
+                <div class="tree-scroll">
+                    <button
+                        class={if props.selected_table.is_none() { "tree-row active" } else { "tree-row" }}
+                        onclick={props.on_select_table.reform(|_| None)}
+                    >
+                        <span style="color: var(--brand); display: flex;">{ icon_database(13) }</span>
+                        <span class="mono" style="font-weight: 700; font-size: 11.5px; flex: 1;">{ "TEINOR_DB" }</span>
+                        <span class="muted tabular" style="font-size: 10.5px;">{ all_tables.len() }</span>
+                    </button>
 
-                            <div class="card">
-                                <div class="card-header">
-                                    <span>{ "Quick Clone (estilo Zero-Copy Clone)" }</span>
-                                    <span class="pill pill-brand">{ format!("Rol: {}", props.active_role) }</span>
-                                </div>
-                                <form class="card-body" style="display: flex; flex-direction: column; gap: 10px;" onsubmit={on_clone}>
-                                    <div class="kpi-hint">{ "Crea una copia aislada de esta tabla en otro esquema para pruebas o desarrollo." }</div>
-                                    <select
-                                        class="select"
-                                        value={(*clone_schema).clone()}
-                                        onchange={{
-                                            let clone_schema = clone_schema.clone();
-                                            Callback::from(move |e: Event| {
-                                                if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
-                                                    clone_schema.set(el.value());
-                                                }
-                                            })
-                                        }}
-                                    >
-                                        <option value="bronze">{ "bronze" }</option>
-                                        <option value="silver">{ "silver" }</option>
-                                        <option value="gold">{ "gold" }</option>
-                                    </select>
-                                    <input
-                                        class="input mono"
-                                        type="text"
-                                        value={(*clone_name).clone()}
-                                        oninput={{
-                                            let clone_name = clone_name.clone();
-                                            Callback::from(move |e: InputEvent| {
-                                                if let Some(el) = e.target_dyn_into::<HtmlInputElement>() {
-                                                    clone_name.set(el.value());
-                                                }
-                                            })
-                                        }}
-                                    />
-                                    <button class="btn btn-primary" type="submit">{ "Clonar tabla" }</button>
-                                </form>
-                            </div>
-                        </div>
+                    { for ["bronze", "silver", "gold"].iter().map(|schema| {
+                        let sc = (*schema).to_string();
+                        let tables: Vec<String> = props
+                            .db_tree
+                            .as_ref()
+                            .map(|t| {
+                                t.tables_for(schema)
+                                    .iter()
+                                    .filter(|n| {
+                                        term.is_empty()
+                                            || n.to_lowercase().contains(&term)
+                                            || schema.contains(&term)
+                                    })
+                                    .cloned()
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let is_open = open_schemas.contains(&sc) || !term.is_empty();
+                        let toggle = {
+                            let open_schemas = open_schemas.clone();
+                            let sc_c = sc.clone();
+                            Callback::from(move |_| {
+                                let mut next = (*open_schemas).clone();
+                                if next.contains(&sc_c) {
+                                    next.remove(&sc_c);
+                                } else {
+                                    next.insert(sc_c.clone());
+                                }
+                                open_schemas.set(next);
+                            })
+                        };
 
-                        <div class="card">
-                            <div class="card-header">
-                                <span>{ format!("Time Travel · Snapshots ({})", snapshots.len()) }</span>
-                                <span class="pill pill-ok">{ "Restauración por versión" }</span>
-                            </div>
-                            { if snapshots.is_empty() {
-                                html! { <div class="card-body kpi-hint">{ "Sin versiones capturadas aún." }</div> }
-                            } else {
-                                html! {
-                                    <div class="table-wrap">
-                                        <table class="data-table">
-                                            <thead>
-                                                <tr>
-                                                    <th>{ "Versión" }</th>
-                                                    <th>{ "Filas" }</th>
-                                                    <th>{ "Evento" }</th>
-                                                    <th>{ "Fecha" }</th>
-                                                    <th>{ "Acción" }</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                { for snapshots.iter().map(|s| {
-                                                    let snap_id = s.id;
-                                                    let ver = s.version;
-                                                    let tbl_c = props.table.clone();
-                                                    let role_c = props.active_role.clone();
-                                                    let error_c = error.clone();
-                                                    let tick_c = reload_tick.clone();
-                                                    let notify_c = props.on_notify.clone();
-                                                    let refresh_c = props.on_refresh_db.clone();
-                                                    let restore_cb = Callback::from(move |_| {
-                                                        let tbl_c = tbl_c.clone();
-                                                        let role_c = role_c.clone();
-                                                        let error_c = error_c.clone();
-                                                        let tick_c = tick_c.clone();
-                                                        let notify_c = notify_c.clone();
-                                                        let refresh_c = refresh_c.clone();
-                                                        spawn_local(async move {
-                                                            error_c.set(None);
-                                                            match api::restore_table_snapshot(&tbl_c, snap_id, &role_c).await {
-                                                                Ok(res) => {
-                                                                    refresh_c.emit(());
-                                                                    tick_c.set(*tick_c + 1);
-                                                                    notify_c.emit(format!("Tabla restaurada desde v{ver} ({} filas)", res.row_count));
-                                                                }
-                                                                Err(e) => error_c.set(Some(e)),
-                                                            }
-                                                        });
-                                                    });
+                        html! {
+                            <div style="margin-top: 2px;">
+                                <button class="tree-row" style="padding-left: 14px;" onclick={toggle}>
+                                    <span class="muted">{ if is_open { icon_chevron_down(12) } else { icon_chevron_right(12) } }</span>
+                                    <span class={format!("layer-dot {schema}")} />
+                                    <span style="font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; flex: 1;">
+                                        { *schema }
+                                    </span>
+                                    <span class="muted tabular" style="font-size: 10.5px;">{ tables.len() }</span>
+                                </button>
+
+                                { if is_open {
+                                    if tables.is_empty() {
+                                        html! {
+                                            <div class="muted" style="padding: 3px 10px 4px 36px; font-size: 11px;">
+                                                { "Sin tablas" }
+                                            </div>
+                                        }
+                                    } else {
+                                        html! {
+                                            <>
+                                                { for tables.into_iter().map(|tbl| {
+                                                    let active = props
+                                                        .selected_table
+                                                        .as_ref()
+                                                        .map(|(s, t)| s == schema && t == &tbl)
+                                                        .unwrap_or(false);
+                                                    let sc_c = (*schema).to_string();
+                                                    let tbl_c = tbl.clone();
+                                                    let select_cb = props.on_select_table.reform(move |_| Some((sc_c.clone(), tbl_c.clone())));
                                                     html! {
-                                                        <tr>
-                                                            <td class="mono"><span class="pill pill-brand">{ format!("v{}", s.version) }</span></td>
-                                                            <td>{ s.row_count }</td>
-                                                            <td>{ &s.note }</td>
-                                                            <td>{ &s.created_at }</td>
-                                                            <td><button class="btn" style="padding: 3px 8px; font-size: 11.5px;" onclick={restore_cb}>{ "Restaurar" }</button></td>
-                                                        </tr>
+                                                        <button
+                                                            class={if active { "tree-row active" } else { "tree-row" }}
+                                                            style="padding-left: 32px;"
+                                                            onclick={select_cb}
+                                                        >
+                                                            { icon_table(12) }
+                                                            <span class="mono truncate" style="font-size: 11.5px; flex: 1;" title={tbl.clone()}>{ &tbl }</span>
+                                                        </button>
                                                     }
                                                 }) }
-                                            </tbody>
-                                        </table>
+                                            </>
+                                        }
+                                    }
+                                } else { html! {} } }
+                            </div>
+                        }
+                    }) }
+                </div>
+            </aside>
+
+            <section class="db-detail-pane">
+                { if let Some((schema, table)) = props.selected_table.as_ref() {
+                    let sql_cb = {
+                        let t = table.clone();
+                        props.on_open_sql.reform(move |_| {
+                            (format!("SELECT *\nFROM \"{t}\"\nLIMIT 100;"), format!("{t}.sql"))
+                        })
+                    };
+                    let dash_cb = {
+                        let t = table.clone();
+                        props.on_open_dashboard.reform(move |_| t.clone())
+                    };
+                    let export_cb = {
+                        let d_opt = (*detail).clone();
+                        let on_notify = props.on_notify.clone();
+                        Callback::from(move |_| {
+                            if let Some(d) = &d_opt {
+                                let fname = format!("{}_preview.csv", d.table_name);
+                                let cols: Vec<String> = d.columns.iter().map(|c| c.name.clone()).collect();
+                                match trigger_csv_download(&fname, &cols, &d.preview) {
+                                    Ok(_) => on_notify.emit(format!("Muestra exportada: {fname}")),
+                                    Err(e) => on_notify.emit(format!("Error al exportar: {e}")),
+                                }
+                            }
+                        })
+                    };
+
+                    html! {
+                        <>
+                            <div class="db-detail-header">
+                                <div class="breadcrumb" style="margin-bottom: 6px; font-size: 11.5px;">
+                                    <button
+                                        class="btn-ghost"
+                                        style="border: 0; padding: 0; color: var(--text-muted); cursor: pointer; font-size: 11.5px;"
+                                        onclick={props.on_select_table.reform(|_| None)}
+                                    >
+                                        { "TEINOR_DB" }
+                                    </button>
+                                    <span class="breadcrumb-sep">{ icon_chevron_right(11) }</span>
+                                    <span class={format!("badge badge-{schema}")} style="padding: 1px 6px; font-size: 10px; text-transform: uppercase;">
+                                        { schema }
+                                    </span>
+                                    <span class="breadcrumb-sep">{ icon_chevron_right(11) }</span>
+                                    <span class="mono" style="font-weight: 600; color: var(--text);">{ table }</span>
+                                </div>
+
+                                <div class="row-between" style="flex-wrap: wrap;">
+                                    <div class="row-wrap" style="gap: 10px;">
+                                        <span style="color: var(--brand); display: flex;">{ icon_table(18) }</span>
+                                        <h1 class="page-title mono" style="font-size: 17px;">{ table }</h1>
+                                        { if let Some(d) = (*detail).as_ref() {
+                                            html! {
+                                                <>
+                                                    <span class="badge tabular">{ format!("{} filas", format_int_commas(d.row_count)) }</span>
+                                                    <span class="badge tabular">{ format!("{} columnas", d.columns.len()) }</span>
+                                                </>
+                                            }
+                                        } else { html! {} } }
+                                    </div>
+                                    <div class="row-wrap" style="gap: 6px;">
+                                        <button
+                                            class="btn btn-sm"
+                                            disabled={detail.is_none()}
+                                            onclick={export_cb}
+                                        >
+                                            { icon_download(12) }
+                                            <span>{ "Exportar CSV" }</span>
+                                        </button>
+                                        <button class="btn btn-sm" onclick={dash_cb}>
+                                            { icon_dashboard(12) }
+                                            <span>{ "Dashboard" }</span>
+                                        </button>
+                                        <button class="btn btn-sm btn-primary" onclick={sql_cb}>
+                                            { icon_play(10) }
+                                            <span>{ "Consultar SQL" }</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="subtabs">
+                                    <button
+                                        class={if *active_tab == "columns" { "subtab active" } else { "subtab" }}
+                                        onclick={{
+                                            let active_tab = active_tab.clone();
+                                            Callback::from(move |_| active_tab.set("columns"))
+                                        }}
+                                    >
+                                        { icon_columns(13) }
+                                        <span>{ "Columnas" }</span>
+                                    </button>
+                                    <button
+                                        class={if *active_tab == "preview" { "subtab active" } else { "subtab" }}
+                                        onclick={{
+                                            let active_tab = active_tab.clone();
+                                            Callback::from(move |_| active_tab.set("preview"))
+                                        }}
+                                    >
+                                        { icon_table(13) }
+                                        <span>{ "Vista previa (máx. 100)" }</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            { if let Some(err) = (*detail_error).as_ref() {
+                                html! {
+                                    <div style="padding: 18px 20px;">
+                                        <div class="alert alert-err">
+                                            { icon_alert(15) }
+                                            <span>{ err }</span>
+                                        </div>
                                     </div>
                                 }
-                            } }
-                        </div>
+                            } else if *loading_detail {
+                                html! {
+                                    <div class="empty-state">
+                                        <div class="empty-state-title">{ "Cargando metadatos de la tabla…" }</div>
+                                    </div>
+                                }
+                            } else if let Some(d) = (*detail).as_ref() {
+                                if *active_tab == "preview" {
+                                    let cols: Vec<String> = d.columns.iter().map(|c| c.name.clone()).collect();
+                                    let fname = format!("{}_preview.csv", d.table_name);
+                                    html! {
+                                        <DataGrid
+                                            columns={cols}
+                                            rows={d.preview.clone()}
+                                            export_filename={fname}
+                                            empty_message="Esta tabla no contiene filas todavía."
+                                            on_notify={Some(props.on_notify.clone())}
+                                        />
+                                    }
+                                } else {
+                                    html! {
+                                        <div class="page-scroll" style="padding: 16px 20px;">
+                                            <div class="card">
+                                                <table class="simple-table">
+                                                    <thead>
+                                                        <tr>
+                                                            <th style="width: 48px;">{ "#" }</th>
+                                                            <th>{ "Columna" }</th>
+                                                            <th>{ "Tipo SQLite" }</th>
+                                                            <th style="width: 140px; text-align: right;">{ "Acción rápida" }</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        { for d.columns.iter().enumerate().map(|(i, col)| {
+                                                            let tbl_c = d.table_name.clone();
+                                                            let col_c = col.name.clone();
+                                                            let col_sql_cb = props.on_open_sql.reform(move |_| {
+                                                                (
+                                                                    format!("SELECT \"{col_c}\", COUNT(*) AS total\nFROM \"{tbl_c}\"\nGROUP BY \"{col_c}\"\nORDER BY total DESC\nLIMIT 50;"),
+                                                                    format!("{tbl_c}_{col_c}.sql"),
+                                                                )
+                                                            });
+                                                            html! {
+                                                                <tr>
+                                                                    <td class="mono muted tabular">{ i + 1 }</td>
+                                                                    <td class="mono" style="font-weight: 600;">{ &col.name }</td>
+                                                                    <td><span class="badge mono" style="font-size: 10.5px;">{ &col.col_type }</span></td>
+                                                                    <td style="text-align: right;">
+                                                                        <button class="btn btn-sm" onclick={col_sql_cb} title="Agrupar y contar valores en SQL">
+                                                                            { "Contar valores" }
+                                                                        </button>
+                                                                    </td>
+                                                                </tr>
+                                                            }
+                                                        }) }
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    }
+                                }
+                            } else { html! {} } }
+                        </>
+                    }
+                } else {
+                    html! {
+                        <div class="page-scroll">
+                            <div class="page-container">
+                                <div class="page-header">
+                                    <div>
+                                        <div class="row" style="gap: 8px;">
+                                            <span style="color: var(--brand); display: flex;">{ icon_database(18) }</span>
+                                            <h1 class="page-title mono">{ "TEINOR_DB" }</h1>
+                                            <span class="badge">{ "SQLite" }</span>
+                                        </div>
+                                        <p class="page-desc">
+                                            { "Catálogo organizado en capas Medallion (Bronze, Silver y Gold). Selecciona una tabla para inspeccionar su estructura o vista previa." }
+                                        </p>
+                                    </div>
+                                    <button class="btn btn-primary" onclick={props.on_navigate_upload.reform(|_| ())}>
+                                        { icon_upload(13) }
+                                        <span>{ "Cargar CSV" }</span>
+                                    </button>
+                                </div>
 
-                        <div class="card">
-                            <div class="card-header"><span>{ format!("Muestra de filas ({})", d.preview.len()) }</span></div>
-                            <div class="table-wrap">
-                                <table class="data-table">
-                                    <thead><tr>{ for d.columns.iter().map(|c| html! { <th>{ &c.name }</th> }) }</tr></thead>
-                                    <tbody>
-                                        { for d.preview.iter().map(|row| html! {
-                                            <tr>{ for row.iter().map(|v| html! { <td class="mono">{ json_cell_to_string(v) }</td> }) }</tr>
-                                        }) }
-                                    </tbody>
-                                </table>
+                                <div class="medallion-cards-3">
+                                    { for [
+                                        ("bronze", "BRONZE", "Datos crudos ingresados desde CSV."),
+                                        ("silver", "SILVER", "Tablas limpias y validadas."),
+                                        ("gold", "GOLD", "Tablas listas para análisis y BI."),
+                                    ].iter().map(|(key, label, desc)| {
+                                        let count = props.db_tree.as_ref().map(|t| t.tables_for(key).len()).unwrap_or(0);
+                                        html! {
+                                            <div class="kpi-card">
+                                                <div class="row-between">
+                                                    <span class={format!("badge badge-{key}")}>{ *label }</span>
+                                                    <span class="muted tabular" style="font-size: 11px;">{ format!("{count} tablas") }</span>
+                                                </div>
+                                                <div class="kpi-value">{ count }</div>
+                                                <span class="kpi-sub">{ *desc }</span>
+                                            </div>
+                                        }
+                                    }) }
+                                </div>
+
+                                <div class="card">
+                                    <div class="card-header">
+                                        <span class="card-title">{ format!("Todas las tablas ({})", all_tables.len()) }</span>
+                                    </div>
+                                    { if all_tables.is_empty() {
+                                        html! {
+                                            <div class="empty-state">
+                                                { icon_database(22) }
+                                                <div class="empty-state-title">{ "Aún no hay tablas registradas" }</div>
+                                                <div class="empty-state-desc">
+                                                    { "Sube tu primer archivo CSV desde Add Data para crear una tabla en SQLite." }
+                                                </div>
+                                                <button class="btn btn-sm btn-primary" onclick={props.on_navigate_upload.reform(|_| ())}>
+                                                    { icon_upload(12) }
+                                                    <span>{ "Ir a Add Data" }</span>
+                                                </button>
+                                            </div>
+                                        }
+                                    } else {
+                                        html! {
+                                            <table class="simple-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>{ "Esquema" }</th>
+                                                        <th>{ "Tabla" }</th>
+                                                        <th style="text-align: right;">{ "Acciones" }</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    { for all_tables.into_iter().map(|(sc, tbl)| {
+                                                        let sc1 = sc.clone();
+                                                        let tbl1 = tbl.clone();
+                                                        let inspect_cb = props.on_select_table.reform(move |_| Some((sc1.clone(), tbl1.clone())));
+                                                        let tbl2 = tbl.clone();
+                                                        let sql_cb = props.on_open_sql.reform(move |_| {
+                                                            (format!("SELECT *\nFROM \"{tbl2}\"\nLIMIT 100;"), format!("{tbl2}.sql"))
+                                                        });
+                                                        let tbl3 = tbl.clone();
+                                                        let dash_cb = props.on_open_dashboard.reform(move |_| tbl3.clone());
+                                                        html! {
+                                                            <tr>
+                                                                <td style="width: 110px;">
+                                                                    <span class={format!("badge badge-{sc}")} style="text-transform: uppercase; font-size: 10px;">
+                                                                        { &sc }
+                                                                    </span>
+                                                                </td>
+                                                                <td class="mono" style="font-weight: 600;">{ &tbl }</td>
+                                                                <td style="text-align: right;">
+                                                                    <div class="row" style="justify-content: flex-end; gap: 5px;">
+                                                                        <button class="btn btn-sm" onclick={inspect_cb}>{ "Inspeccionar" }</button>
+                                                                        <button class="btn btn-sm" onclick={dash_cb}>{ "Dashboard" }</button>
+                                                                        <button class="btn btn-sm btn-primary" onclick={sql_cb}>{ "SQL" }</button>
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                        }
+                                                    }) }
+                                                </tbody>
+                                            </table>
+                                        }
+                                    } }
+                                </div>
                             </div>
                         </div>
-                    </>
-                }
-            } else { html! {} } }
+                    }
+                } }
+            </section>
         </div>
     }
 }

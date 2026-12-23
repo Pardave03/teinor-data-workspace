@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, Url};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HealthResponse {
@@ -40,6 +44,27 @@ impl DatabaseTreeResponse {
         }
         out
     }
+
+    pub fn total_tables(&self) -> usize {
+        ["bronze", "silver", "gold"]
+            .iter()
+            .map(|s| self.tables_for(s).len())
+            .sum()
+    }
+
+    pub fn find_schema_of(&self, table_name: &str) -> Option<&'static str> {
+        let needle = table_name.trim().to_lowercase();
+        for schema in ["bronze", "silver", "gold"] {
+            if self
+                .tables_for(schema)
+                .iter()
+                .any(|t| t.to_lowercase() == needle)
+            {
+                return Some(schema);
+            }
+        }
+        None
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,36 +86,18 @@ pub struct TableDetailResponse {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueryExecuteRequest {
     pub sql: String,
-    pub limit: Option<usize>,
-    pub schema_context: Option<String>,
+    pub limit: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueryExecuteResponse {
     pub id: i64,
     pub query_text: String,
-    #[serde(default)]
-    pub database: String,
-    #[serde(default)]
-    pub schema_context: String,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Value>>,
     pub row_count: usize,
     pub duration_ms: f64,
     pub status: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ExplainStep {
-    pub id: i64,
-    pub parent: i64,
-    pub detail: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct QueryExplainResponse {
-    pub query_text: String,
-    pub steps: Vec<ExplainStep>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -132,296 +139,34 @@ pub struct ErrorDetail {
     pub detail: String,
 }
 
-// --- Snowflake Pillars (SQLite-persisted backend records) ---
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SavedQueryRecord {
-    pub id: i64,
-    pub name: String,
-    pub folder: String,
-    pub description: String,
-    pub sql: String,
-    pub updated_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ImportHistoryItem {
-    pub id: i64,
-    pub file_name: String,
-    pub schema_name: String,
-    pub table_name: String,
-    pub rows_inserted: i64,
-    pub mode: String,
-    pub status: String,
-    pub role_used: String,
-    pub created_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CatalogEntry {
-    pub schema_name: String,
-    pub table_name: String,
-    pub row_count: i64,
-    pub description: String,
-    pub owner: String,
-    pub created_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PipelineItem {
-    pub id: i64,
-    pub name: String,
-    pub source_schema: String,
-    pub source_table: String,
-    pub target_schema: String,
-    pub target_table: String,
-    pub sql_query: String,
-    pub target_lag: String,
-    pub status: String,
-    pub last_run_at: Option<String>,
-    pub last_row_count: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PipelineRunResult {
-    pub run_id: i64,
-    pub pipeline_id: i64,
-    pub pipeline_name: String,
-    pub target_schema: String,
-    pub target_table: String,
-    pub rows_produced: i64,
-    pub duration_ms: f64,
-    pub status: String,
-    pub executed_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LineageEdge {
-    pub pipeline_id: i64,
-    pub pipeline_name: String,
-    pub source: String,
-    pub target: String,
-    pub status: String,
-    pub last_row_count: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct TableSnapshotItem {
-    pub id: i64,
-    pub version: i64,
-    pub schema_name: String,
-    pub table_name: String,
-    pub row_count: i64,
-    pub note: String,
-    pub created_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CloneTableResponse {
-    pub source: String,
-    pub target: String,
-    pub row_count: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CreateTableResponse {
-    pub schema_name: String,
-    pub table_name: String,
-    pub columns: Vec<ColumnInfo>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SemanticViewItem {
-    pub id: i64,
-    pub name: String,
-    pub base_table: String,
-    pub description: String,
-    pub dimensions: Vec<String>,
-    pub metrics: Vec<String>,
-    pub created_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AgentRecord {
-    pub id: i64,
-    pub name: String,
-    pub description: String,
-    pub model: String,
-    pub system_prompt: String,
-    pub semantic_view: String,
-    pub tools: Vec<String>,
-    pub updated_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AgentAskResponse {
-    pub agent_name: String,
-    pub role_used: String,
-    pub answer: String,
-    pub executed_sql: String,
-    pub tools_used: Vec<String>,
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<Value>>,
-    pub duration_ms: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct McpToolRecord {
-    pub name: String,
-    pub category: String,
-    pub description: String,
-    pub input_schema: String,
-    pub status: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MlModelRecord {
-    pub id: i64,
-    pub name: String,
-    pub task: String,
-    pub framework: String,
-    pub target_table: String,
-    pub target_column: String,
-    pub schema_name: String,
-    pub metric: String,
-    pub status: String,
-    pub created_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MlPredictionRow {
-    pub label: String,
-    pub observed: f64,
-    pub score: f64,
-    pub flag: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MlPredictResponse {
-    pub model_name: String,
-    pub task: String,
-    pub table_analyzed: String,
-    pub column_analyzed: String,
-    pub summary: String,
-    pub mean: f64,
-    pub std_dev: f64,
-    pub predictions: Vec<MlPredictionRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RbacRoleRecord {
-    pub name: String,
-    pub description: String,
-    pub can_upload: bool,
-    pub can_run_pipelines: bool,
-    pub can_execute_sql: bool,
-    pub can_manage_governance: bool,
-    pub mask_sensitive: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AutomationRecord {
-    pub id: i64,
-    pub name: String,
-    pub kind: String,
-    pub schedule: String,
-    pub description: String,
-    pub enabled: bool,
-    pub last_run_at: Option<String>,
-    pub last_result: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AutomationRunResponse {
-    pub id: i64,
-    pub name: String,
-    pub status: String,
-    pub summary: String,
-    pub details: Vec<String>,
-    pub executed_at: String,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavSection {
     Home,
-    Search,
     Worksheets,
-    Upload,
-    Databases,
     Dashboards,
-    Diagram,
+    Databases,
+    Upload,
     History,
-    Pipelines,
-    Bronze,
-    Silver,
-    Gold,
-    SavedQueries,
-    AgentStudio,
-    SemanticViews,
-    McpTools,
-    MlModels,
-    Automations,
-    Catalog,
-    Governance,
-    Settings,
 }
 
 impl NavSection {
     pub fn meta(self) -> (&'static str, &'static str) {
         match self {
             NavSection::Home => ("Workspace", "Home"),
-            NavSection::Search => ("Workspace", "Universal Search"),
-            NavSection::Worksheets => ("Workspace", "Worksheets"),
-            NavSection::Upload => ("Ingestion", "Add data & Copy History"),
-            NavSection::Databases => ("Horizon Catalog", "Databases"),
-            NavSection::Dashboards => ("Workspace", "Dashboards"),
-            NavSection::Diagram => ("Workspace", "Diagrama de Flujo"),
+            NavSection::Worksheets => ("Projects", "Worksheets"),
+            NavSection::Dashboards => ("Projects", "Dashboards"),
+            NavSection::Databases => ("Data", "Databases"),
+            NavSection::Upload => ("Data", "Add Data"),
             NavSection::History => ("Monitoring", "Query History"),
-            NavSection::Pipelines => ("Transformation", "Dynamic Tables & Lineage"),
-            NavSection::Bronze => ("Transformation", "Bronze (Raw)"),
-            NavSection::Silver => ("Transformation", "Silver (Clean)"),
-            NavSection::Gold => ("Transformation", "Gold (Analytics)"),
-            NavSection::SavedQueries => ("Workspace", "Saved Queries"),
-            NavSection::AgentStudio => ("AI · Cortex", "Agent Studio"),
-            NavSection::SemanticViews => ("AI · Cortex", "Semantic Views"),
-            NavSection::McpTools => ("AI · Cortex", "MCP & tools"),
-            NavSection::MlModels => ("Machine Learning", "Model Registry & Scoring"),
-            NavSection::Automations => ("Monitoring", "Automations"),
-            NavSection::Catalog => ("Horizon Catalog", "Data Catalog & Metadata"),
-            NavSection::Governance => ("Horizon Catalog", "Governance & RBAC"),
-            NavSection::Settings => ("Admin", "Settings"),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum WorkTab {
-    Sql {
-        id: String,
-        title: String,
-        sql: String,
-        schema_context: String,
-    },
-    Table {
-        id: String,
-        title: String,
-        schema: String,
-        table: String,
-    },
-}
-
-impl WorkTab {
-    pub fn id(&self) -> &str {
-        match self {
-            WorkTab::Sql { id, .. } | WorkTab::Table { id, .. } => id,
-        }
-    }
-
-    pub fn title(&self) -> &str {
-        match self {
-            WorkTab::Sql { title, .. } | WorkTab::Table { title, .. } => title,
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorksheetTab {
+    pub id: String,
+    pub title: String,
+    pub sql: String,
 }
 
 pub fn json_cell_to_string(v: &Value) -> String {
@@ -434,25 +179,245 @@ pub fn json_cell_to_string(v: &Value) -> String {
     }
 }
 
+pub fn is_json_null(v: &Value) -> bool {
+    matches!(v, Value::Null)
+}
+
+pub fn json_as_f64(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
 pub fn format_number_compact(val: f64) -> String {
-    if val.fract().abs() < 0.005 {
+    let abs = val.abs();
+    if abs >= 1_000_000.0 {
+        format!("{:.2}M", val / 1_000_000.0)
+    } else if abs >= 10_000.0 {
+        format!("{:.1}K", val / 1_000.0)
+    } else if val.fract().abs() < 0.005 {
         format!("{:.0}", val)
     } else {
         format!("{:.2}", val)
     }
 }
 
+pub fn format_int_commas(val: i64) -> String {
+    let negative = val < 0;
+    let digits = val.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    for (i, ch) in digits.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if negative {
+        out.push('-');
+    }
+    out.chars().rev().collect()
+}
+
+pub fn format_decimal_commas(val: f64) -> String {
+    let negative = val < 0.0;
+    let abs = val.abs();
+    let int_part = abs.trunc() as i64;
+    let frac = ((abs - abs.trunc()) * 100.0).round() as i64;
+    let (adj_int, adj_frac) = if frac >= 100 {
+        (int_part + 1, 0)
+    } else {
+        (int_part, frac)
+    };
+    let prefix = if negative { "-" } else { "" };
+    format!("{prefix}{}.{:02}", format_int_commas(adj_int), adj_frac)
+}
+
+pub fn format_bytes(bytes: f64) -> String {
+    if bytes < 1024.0 {
+        format!("{:.0} B", bytes)
+    } else if bytes < 1024.0 * 1024.0 {
+        format!("{:.1} KB", bytes / 1024.0)
+    } else {
+        format!("{:.2} MB", bytes / (1024.0 * 1024.0))
+    }
+}
+
+pub fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_quotes = false;
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                if in_quotes && chars.peek() == Some(&'"') {
+                    current.push('"');
+                    let _ = chars.next();
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            ',' if !in_quotes => {
+                fields.push(current.trim().to_string());
+                current.clear();
+            }
+            '\r' => {}
+            other => current.push(other),
+        }
+    }
+    fields.push(current.trim().to_string());
+    fields
+}
+
 pub fn parse_csv_preview(text: &str, max_rows: usize) -> (Vec<String>, Vec<Vec<String>>) {
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let Some(header_line) = lines.next() else {
         return (Vec::new(), Vec::new());
     };
-    let split_line = |line: &str| -> Vec<String> {
-        line.split(',')
-            .map(|c| c.trim().trim_matches('"').to_string())
-            .collect()
-    };
-    let cols = split_line(header_line);
-    let rows = lines.take(max_rows).map(split_line).collect();
+    let header_clean = header_line.trim_start_matches('\u{feff}');
+    let cols = parse_csv_line(header_clean);
+    let rows = lines.take(max_rows).map(parse_csv_line).collect();
     (cols, rows)
+}
+
+pub fn sanitize_table_name(filename: &str) -> String {
+    let stem = filename
+        .trim()
+        .strip_suffix(".csv")
+        .or_else(|| filename.trim().strip_suffix(".CSV"))
+        .unwrap_or(filename.trim());
+
+    let mut out = String::new();
+    let mut prev_underscore = false;
+    for ch in stem.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            out.push(lower);
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    let trimmed = out.trim_matches('_').to_string();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed
+        .chars()
+        .next()
+        .map(|c| c.is_ascii_digit())
+        .unwrap_or(false)
+    {
+        format!("t_{trimmed}")
+    } else {
+        trimmed
+    }
+}
+
+pub fn is_valid_identifier(name: &str) -> bool {
+    let clean = name.trim();
+    let mut chars = clean.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn csv_escape_field(raw: &str) -> String {
+    if raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r') {
+        format!("\"{}\"", raw.replace('"', "\"\""))
+    } else {
+        raw.to_string()
+    }
+}
+
+pub fn trigger_csv_download(
+    filename: &str,
+    columns: &[String],
+    rows: &[Vec<Value>],
+) -> Result<(), String> {
+    let mut csv = String::new();
+    csv.push_str(
+        &columns
+            .iter()
+            .map(|c| csv_escape_field(c))
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    csv.push('\n');
+
+    for row in rows {
+        let line = row
+            .iter()
+            .map(|cell| {
+                if is_json_null(cell) {
+                    String::new()
+                } else {
+                    csv_escape_field(&json_cell_to_string(cell))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        csv.push_str(&line);
+        csv.push('\n');
+    }
+
+    let window = web_sys::window().ok_or_else(|| "Ventana no disponible".to_string())?;
+    let document = window
+        .document()
+        .ok_or_else(|| "Documento no disponible".to_string())?;
+    let parts = js_sys::Array::new();
+    parts.push(&JsValue::from_str(&format!("\u{feff}{csv}")));
+    let opts = BlobPropertyBag::new();
+    opts.set_type("text/csv;charset=utf-8");
+    let blob = Blob::new_with_str_sequence_and_options(&parts, &opts)
+        .map_err(|_| "No se pudo generar el archivo CSV".to_string())?;
+    let url = Url::create_object_url_with_blob(&blob)
+        .map_err(|_| "No se pudo crear la URL de descarga".to_string())?;
+
+    let el = document
+        .create_element("a")
+        .map_err(|_| "No se pudo crear el enlace de descarga".to_string())?;
+    let anchor: HtmlAnchorElement = el
+        .dyn_into()
+        .map_err(|_| "Elemento de descarga inválido".to_string())?;
+    anchor.set_href(&url);
+    anchor.set_download(filename);
+    anchor.click();
+    let _ = Url::revoke_object_url(&url);
+    Ok(())
+}
+
+pub fn copy_text_to_clipboard(text: &str) {
+    let owned = text.to_string();
+    spawn_local(async move {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let navigator: JsValue = window.navigator().into();
+        let Ok(clipboard) = js_sys::Reflect::get(&navigator, &JsValue::from_str("clipboard"))
+        else {
+            return;
+        };
+        if clipboard.is_undefined() || clipboard.is_null() {
+            return;
+        }
+        let Ok(write_fn) = js_sys::Reflect::get(&clipboard, &JsValue::from_str("writeText")) else {
+            return;
+        };
+        if let Ok(func) = write_fn.dyn_into::<js_sys::Function>() {
+            if let Ok(ret) = func.call1(&clipboard, &JsValue::from_str(&owned)) {
+                if let Ok(promise) = ret.dyn_into::<js_sys::Promise>() {
+                    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+                }
+            }
+        }
+    });
 }

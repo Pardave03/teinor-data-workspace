@@ -8,47 +8,68 @@ use gloo_storage::{LocalStorage, Storage};
 use wasm_bindgen_futures::spawn_local;
 use yew::prelude::*;
 
+use crate::components::icons::icon_check;
 use crate::components::sidebar::Sidebar;
 use crate::components::topbar::Topbar;
-use crate::models::{DatabaseTreeResponse, NavSection, WorkTab};
-use crate::pages::ai_ml::{AgentStudioPage, McpToolsPage, MlModelsPage, SemanticViewsPage};
+use crate::models::{DatabaseTreeResponse, HealthResponse, NavSection, WorksheetTab};
 use crate::pages::dashboards::DashboardsPage;
-use crate::pages::databases::{DatabasesPage, TableExplorerPage};
-use crate::pages::diagram::DiagramPage;
-use crate::pages::governance::{
-    AutomationsPage, CatalogPage, GovernancePage, SavedQueriesPage, SearchPage, SettingsPage,
-};
+use crate::pages::databases::DatabasesPage;
 use crate::pages::history::HistoryPage;
 use crate::pages::home::HomePage;
-use crate::pages::pipelines::PipelinesPage;
 use crate::pages::sql_editor::SqlEditorPage;
 use crate::pages::upload::UploadPage;
 
-const KEY_THEME: &str = "teinor_rust_dark_mode";
-const KEY_ROLE: &str = "teinor_rust_active_role";
+const KEY_DARK_MODE: &str = "teinor_dark_mode";
+const KEY_WORKSHEETS: &str = "teinor_worksheets";
+
+const DEFAULT_SQL: &str = "-- Selecciona una tabla del panel izquierdo o ejecuta una consulta de solo lectura\nSELECT name AS tabla\nFROM sqlite_master\nWHERE type = 'table'\nORDER BY name;";
+
+fn default_worksheet(num: u32) -> WorksheetTab {
+    WorksheetTab {
+        id: format!("ws-{}-{num}", js_sys::Date::now() as u64),
+        title: format!("Worksheet {num}"),
+        sql: DEFAULT_SQL.to_string(),
+    }
+}
+
+fn load_initial_worksheets() -> Vec<WorksheetTab> {
+    if let Ok(saved) = LocalStorage::get::<Vec<WorksheetTab>>(KEY_WORKSHEETS) {
+        if !saved.is_empty() {
+            return saved;
+        }
+    }
+    vec![default_worksheet(1)]
+}
 
 #[function_component(App)]
 fn app() -> Html {
-    let active_section = use_state(|| NavSection::Home);
-    let work_tabs = use_state(Vec::<WorkTab>::new);
-    let active_work_tab_id = use_state(|| None::<String>);
-    let sql_counter = use_state(|| 1u32);
-
+    let active_nav = use_state(|| NavSection::Home);
     let sidebar_collapsed = use_state(|| false);
-    let focus_mode = use_state(|| false);
-    let dark_mode = use_state(|| LocalStorage::get::<bool>(KEY_THEME).unwrap_or(true));
-    let active_role = use_state(|| {
-        LocalStorage::get::<String>(KEY_ROLE).unwrap_or_else(|_| "ACCOUNTADMIN".to_string())
-    });
+    // Light mode default (Snowsight-inspired)
+    let dark_mode = use_state(|| LocalStorage::get::<bool>(KEY_DARK_MODE).unwrap_or(false));
 
+    let worksheets = use_state(load_initial_worksheets);
+    let active_worksheet_id = use_state(|| {
+        worksheets
+            .first()
+            .map(|w| w.id.clone())
+            .unwrap_or_default()
+    });
+    let ws_counter = use_state(|| (worksheets.len() as u32) + 1);
+
+    let selected_db_table = use_state(|| None::<(String, String)>);
+    let selected_dashboard_table = use_state(|| None::<String>);
+
+    let health = use_state(|| None::<HealthResponse>);
     let db_tree = use_state(|| None::<DatabaseTreeResponse>);
     let db_loading = use_state(|| false);
     let toast = use_state(|| None::<String>);
 
+    // Sync dark mode class on <html>
     {
         let dark = *dark_mode;
         use_effect_with(dark, move |is_dark| {
-            let _ = LocalStorage::set(KEY_THEME, *is_dark);
+            let _ = LocalStorage::set(KEY_DARK_MODE, *is_dark);
             if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
                 if let Some(el) = doc.document_element() {
                     let classes = el.class_list();
@@ -63,22 +84,29 @@ fn app() -> Html {
         });
     }
 
+    // Persist worksheets in LocalStorage
     {
-        let role = (*active_role).clone();
-        use_effect_with(role, move |r| {
-            let _ = LocalStorage::set(KEY_ROLE, r);
+        let ws = (*worksheets).clone();
+        use_effect_with(ws, move |list| {
+            let _ = LocalStorage::set(KEY_WORKSHEETS, list);
             || ()
         });
     }
 
-    let refresh_db = {
+    let refresh_all = {
+        let health = health.clone();
         let db_tree = db_tree.clone();
         let db_loading = db_loading.clone();
         Callback::from(move |_| {
+            let health = health.clone();
             let db_tree = db_tree.clone();
             let db_loading = db_loading.clone();
             spawn_local(async move {
                 db_loading.set(true);
+                match api::get_health().await {
+                    Ok(h) => health.set(Some(h)),
+                    Err(_) => health.set(None),
+                }
                 if let Ok(tree) = api::get_database_tree().await {
                     db_tree.set(Some(tree));
                 }
@@ -88,9 +116,9 @@ fn app() -> Html {
     };
 
     {
-        let refresh_db = refresh_db.clone();
+        let refresh_all = refresh_all.clone();
         use_effect_with((), move |_| {
-            refresh_db.emit(());
+            refresh_all.emit(());
             || ()
         });
     }
@@ -102,412 +130,247 @@ fn app() -> Html {
         })
     };
 
-    let open_sql_tab = {
-        let work_tabs = work_tabs.clone();
-        let active_work_tab_id = active_work_tab_id.clone();
-        let sql_counter = sql_counter.clone();
-        let db_tree = db_tree.clone();
-        Callback::from(move |(initial_sql, custom_title): (String, String)| {
-            let num = *sql_counter;
-            sql_counter.set(num + 1);
-            let id = format!("sql-{}-{}", js_sys::Date::now() as u64, num);
-            let title = if custom_title.is_empty() {
-                format!("Consulta_{num}.sql")
+    let open_sql_in_worksheet = {
+        let worksheets = worksheets.clone();
+        let active_worksheet_id = active_worksheet_id.clone();
+        let ws_counter = ws_counter.clone();
+        let active_nav = active_nav.clone();
+        Callback::from(move |(sql, title): (String, String)| {
+            let num = *ws_counter;
+            ws_counter.set(num + 1);
+            let id = format!("ws-{}-{num}", js_sys::Date::now() as u64);
+            let tab_title = if title.trim().is_empty() {
+                format!("Worksheet {num}")
             } else {
-                custom_title
+                title.trim().to_string()
             };
-            // Inferir esquema si el SQL apunta a una tabla conocida de silver o gold
-            let lower_sql = initial_sql.to_lowercase();
-            let inferred_schema = db_tree
-                .as_ref()
-                .and_then(|tree| {
-                    for sc in ["gold", "silver", "bronze"] {
-                        for tbl in tree.tables_for(sc) {
-                            if lower_sql.contains(&tbl.to_lowercase()) {
-                                return Some(sc.to_string());
-                            }
-                        }
-                    }
-                    None
-                })
-                .unwrap_or_else(|| "bronze".to_string());
-            let mut next = (*work_tabs).clone();
-            next.push(WorkTab::Sql {
+            let mut next = (*worksheets).clone();
+            next.push(WorksheetTab {
                 id: id.clone(),
-                title,
-                sql: initial_sql,
-                schema_context: inferred_schema,
+                title: tab_title,
+                sql,
             });
-            work_tabs.set(next);
-            active_work_tab_id.set(Some(id));
+            worksheets.set(next);
+            active_worksheet_id.set(id);
+            active_nav.set(NavSection::Worksheets);
         })
     };
 
-    let open_new_sql_default = {
-        let open_sql_tab = open_sql_tab.clone();
+    let new_worksheet = {
+        let open_sql_in_worksheet = open_sql_in_worksheet.clone();
+        let db_tree = db_tree.clone();
         Callback::from(move |_| {
-            open_sql_tab.emit(("SELECT * FROM ventas LIMIT 20;\n".to_string(), String::new()));
+            let initial_sql = db_tree
+                .as_ref()
+                .and_then(|t| t.all_qualified().into_iter().next())
+                .map(|(_, tbl)| format!("SELECT *\nFROM \"{tbl}\"\nLIMIT 100;"))
+                .unwrap_or_else(|| DEFAULT_SQL.to_string());
+            open_sql_in_worksheet.emit((initial_sql, String::new()));
         })
     };
 
-    let open_table_tab = {
-        let work_tabs = work_tabs.clone();
-        let active_work_tab_id = active_work_tab_id.clone();
-        Callback::from(move |(schema, table): (String, String)| {
-            let id = format!("tbl-{schema}-{table}");
-            let mut next = (*work_tabs).clone();
-            if !next.iter().any(|t| t.id() == id) {
-                next.push(WorkTab::Table {
-                    id: id.clone(),
-                    title: table.clone(),
-                    schema,
-                    table,
-                });
-                work_tabs.set(next);
-            }
-            active_work_tab_id.set(Some(id));
-        })
-    };
-
-    let close_work_tab = {
-        let work_tabs = work_tabs.clone();
-        let active_work_tab_id = active_work_tab_id.clone();
+    let close_worksheet = {
+        let worksheets = worksheets.clone();
+        let active_worksheet_id = active_worksheet_id.clone();
         Callback::from(move |id: String| {
-            let next: Vec<WorkTab> = (*work_tabs)
+            if worksheets.len() <= 1 {
+                return;
+            }
+            let next: Vec<WorksheetTab> = (*worksheets)
                 .iter()
-                .filter(|t| t.id() != id)
+                .filter(|w| w.id != id)
                 .cloned()
                 .collect();
-            if active_work_tab_id.as_deref() == Some(id.as_str()) {
-                let fallback = next.last().map(|t| t.id().to_string());
-                active_work_tab_id.set(fallback);
+            if *active_worksheet_id == id {
+                if let Some(last) = next.last() {
+                    active_worksheet_id.set(last.id.clone());
+                }
             }
-            work_tabs.set(next);
+            worksheets.set(next);
+        })
+    };
+
+    let rename_worksheet = {
+        let worksheets = worksheets.clone();
+        Callback::from(move |(id, new_title): (String, String)| {
+            let next: Vec<WorksheetTab> = (*worksheets)
+                .iter()
+                .map(|w| {
+                    if w.id == id {
+                        WorksheetTab {
+                            id: w.id.clone(),
+                            title: new_title.clone(),
+                            sql: w.sql.clone(),
+                        }
+                    } else {
+                        w.clone()
+                    }
+                })
+                .collect();
+            worksheets.set(next);
+        })
+    };
+
+    let update_active_sql = {
+        let worksheets = worksheets.clone();
+        let active_id = (*active_worksheet_id).clone();
+        Callback::from(move |next_sql: String| {
+            let next: Vec<WorksheetTab> = (*worksheets)
+                .iter()
+                .map(|w| {
+                    if w.id == active_id {
+                        WorksheetTab {
+                            id: w.id.clone(),
+                            title: w.title.clone(),
+                            sql: next_sql.clone(),
+                        }
+                    } else {
+                        w.clone()
+                    }
+                })
+                .collect();
+            worksheets.set(next);
+        })
+    };
+
+    let open_table_in_databases = {
+        let selected_db_table = selected_db_table.clone();
+        let active_nav = active_nav.clone();
+        Callback::from(move |(schema, table): (String, String)| {
+            selected_db_table.set(Some((schema, table)));
+            active_nav.set(NavSection::Databases);
+        })
+    };
+
+    let open_table_in_dashboard = {
+        let selected_dashboard_table = selected_dashboard_table.clone();
+        let active_nav = active_nav.clone();
+        Callback::from(move |table: String| {
+            selected_dashboard_table.set(Some(table));
+            active_nav.set(NavSection::Dashboards);
         })
     };
 
     let on_navigate = {
-        let active_section = active_section.clone();
-        let work_tabs = work_tabs.clone();
-        let active_work_tab_id = active_work_tab_id.clone();
-        let open_new_sql_default = open_new_sql_default.clone();
+        let active_nav = active_nav.clone();
         Callback::from(move |sec: NavSection| {
-            if sec == NavSection::Worksheets {
-                if let Some(existing) = work_tabs.iter().find(|t| matches!(t, WorkTab::Sql { .. })) {
-                    active_work_tab_id.set(Some(existing.id().to_string()));
-                } else {
-                    open_new_sql_default.emit(());
-                }
-                return;
-            }
-            active_work_tab_id.set(None);
-            active_section.set(sec);
+            active_nav.set(sec);
         })
     };
 
-    let on_save_query = {
-        let show_toast = show_toast.clone();
-        Callback::from(move |(sql, title): (String, String)| {
-            let show_toast = show_toast.clone();
-            spawn_local(async move {
-                match api::create_saved_query(&title, "Worksheets", "Guardada desde SQL Editor.", &sql).await {
-                    Ok(item) => show_toast.emit(format!("Guardada en SQLite: {}", item.name)),
-                    Err(e) => show_toast.emit(format!("Error guardando consulta: {e}")),
-                }
-            });
-        })
-    };
-
-    let on_change_role = {
-        let active_role = active_role.clone();
-        let show_toast = show_toast.clone();
-        Callback::from(move |next_role: String| {
-            active_role.set(next_role.clone());
-            show_toast.emit(format!("Rol RBAC activo: {next_role}"));
-        })
-    };
-
-    let active_work_tab = active_work_tab_id
-        .as_deref()
-        .and_then(|id| work_tabs.iter().find(|t| t.id() == id))
-        .cloned();
-
-    let active_nav = match &active_work_tab {
-        Some(WorkTab::Sql { .. }) => NavSection::Worksheets,
-        Some(WorkTab::Table { .. }) => NavSection::Databases,
-        None => *active_section,
-    };
-
-    let toggle_theme = {
-        let dark_mode = dark_mode.clone();
-        Callback::from(move |_| dark_mode.set(!*dark_mode))
-    };
+    let active_worksheet = worksheets
+        .iter()
+        .find(|w| w.id == *active_worksheet_id)
+        .or_else(|| worksheets.first())
+        .cloned()
+        .unwrap_or_else(|| default_worksheet(1));
 
     html! {
         <div class="app-shell">
-            { if !*focus_mode {
-                html! {
-                    <Sidebar
-                        active_nav={active_nav}
-                        active_role={(*active_role).clone()}
-                        collapsed={*sidebar_collapsed}
-                        dark_mode={*dark_mode}
-                        db_tree={(*db_tree).clone()}
-                        db_loading={*db_loading}
-                        on_change_role={on_change_role.clone()}
-                        on_toggle_collapse={{
-                            let sidebar_collapsed = sidebar_collapsed.clone();
-                            Callback::from(move |_| sidebar_collapsed.set(!*sidebar_collapsed))
-                        }}
-                        on_toggle_theme={toggle_theme.clone()}
-                        on_refresh_db={refresh_db.clone()}
-                        on_navigate={on_navigate.clone()}
-                        on_new_sql={open_new_sql_default.clone()}
-                        on_open_table={open_table_tab.clone()}
-                    />
-                }
-            } else { html! {} } }
+            <Sidebar
+                active_nav={*active_nav}
+                collapsed={*sidebar_collapsed}
+                dark_mode={*dark_mode}
+                health={(*health).clone()}
+                db_tree={(*db_tree).clone()}
+                db_loading={*db_loading}
+                on_toggle_collapse={{
+                    let sidebar_collapsed = sidebar_collapsed.clone();
+                    Callback::from(move |_| sidebar_collapsed.set(!*sidebar_collapsed))
+                }}
+                on_toggle_theme={{
+                    let dark_mode = dark_mode.clone();
+                    Callback::from(move |_| dark_mode.set(!*dark_mode))
+                }}
+                on_refresh_all={refresh_all.clone()}
+                on_navigate={on_navigate.clone()}
+                on_new_worksheet={new_worksheet.clone()}
+            />
 
             <main class="main-area">
                 <Topbar
-                    workspace_mode={active_work_tab.is_some()}
-                    active_section={*active_section}
-                    work_tabs={(*work_tabs).clone()}
-                    active_work_tab_id={(*active_work_tab_id).clone()}
-                    focus_mode={*focus_mode}
-                    on_select_tab={{
-                        let active_work_tab_id = active_work_tab_id.clone();
-                        Callback::from(move |id: String| active_work_tab_id.set(Some(id)))
+                    active_nav={*active_nav}
+                    worksheets={(*worksheets).clone()}
+                    active_worksheet_id={active_worksheet.id.clone()}
+                    on_select_worksheet={{
+                        let active_worksheet_id = active_worksheet_id.clone();
+                        Callback::from(move |id: String| active_worksheet_id.set(id))
                     }}
-                    on_close_tab={close_work_tab}
-                    on_open_workspace={{
-                        let work_tabs = work_tabs.clone();
-                        let active_work_tab_id = active_work_tab_id.clone();
-                        Callback::from(move |_| {
-                            if let Some(last) = work_tabs.last() {
-                                active_work_tab_id.set(Some(last.id().to_string()));
-                            }
-                        })
-                    }}
-                    on_new_sql={open_new_sql_default.clone()}
-                    on_toggle_focus={{
-                        let focus_mode = focus_mode.clone();
-                        Callback::from(move |_| focus_mode.set(!*focus_mode))
-                    }}
+                    on_close_worksheet={close_worksheet}
+                    on_rename_worksheet={rename_worksheet}
+                    on_new_worksheet={new_worksheet.clone()}
+                    on_refresh_all={refresh_all.clone()}
+                    db_loading={*db_loading}
                 />
 
-                <div class="page-scroll">
-                    { match active_work_tab {
-                        Some(WorkTab::Sql { id, title, sql, schema_context }) => {
-                            let work_tabs_c = work_tabs.clone();
-                            let id_c = id.clone();
-                            let on_change = Callback::from(move |next_sql: String| {
-                                let updated: Vec<WorkTab> = (*work_tabs_c)
-                                    .iter()
-                                    .map(|t| match t {
-                                        WorkTab::Sql { id: tid, title: tt, schema_context: sc, .. } if *tid == id_c => WorkTab::Sql {
-                                            id: tid.clone(),
-                                            title: tt.clone(),
-                                            sql: next_sql.clone(),
-                                            schema_context: sc.clone(),
-                                        },
-                                        other => other.clone(),
-                                    })
-                                    .collect();
-                                work_tabs_c.set(updated);
-                            });
-                            let work_tabs_s = work_tabs.clone();
-                            let id_s = id.clone();
-                            let on_change_schema = Callback::from(move |next_schema: String| {
-                                let updated: Vec<WorkTab> = (*work_tabs_s)
-                                    .iter()
-                                    .map(|t| match t {
-                                        WorkTab::Sql { id: tid, title: tt, sql: sq, .. } if *tid == id_s => WorkTab::Sql {
-                                            id: tid.clone(),
-                                            title: tt.clone(),
-                                            sql: sq.clone(),
-                                            schema_context: next_schema.clone(),
-                                        },
-                                        other => other.clone(),
-                                    })
-                                    .collect();
-                                work_tabs_s.set(updated);
-                            });
-                            html! {
-                                <SqlEditorPage
-                                    key={id}
-                                    title={title}
-                                    sql={sql}
-                                    schema_context={schema_context}
-                                    active_role={(*active_role).clone()}
-                                    db_tree={(*db_tree).clone()}
-                                    on_change_sql={on_change}
-                                    on_change_schema={on_change_schema}
-                                    on_save_query={on_save_query.clone()}
-                                    on_refresh_db={refresh_db.clone()}
-                                    on_open_diagram={on_navigate.reform(|_| NavSection::Diagram)}
-                                />
-                            }
-                        }
-                        Some(WorkTab::Table { id, schema, table, .. }) => html! {
-                            <TableExplorerPage
-                                key={id}
-                                schema={schema}
-                                table={table}
-                                active_role={(*active_role).clone()}
-                                on_open_sql={open_sql_tab.clone()}
-                                on_refresh_db={refresh_db.clone()}
+                <div class="page-body">
+                    { match *active_nav {
+                        NavSection::Home => html! {
+                            <HomePage
+                                health={(*health).clone()}
+                                db_tree={(*db_tree).clone()}
+                                on_navigate={on_navigate.clone()}
+                                on_new_worksheet={new_worksheet.clone()}
+                                on_open_sql={open_sql_in_worksheet.clone()}
+                                on_open_table={open_table_in_databases.clone()}
+                                on_refresh_all={refresh_all.clone()}
+                            />
+                        },
+                        NavSection::Worksheets => html! {
+                            <SqlEditorPage
+                                key={active_worksheet.id.clone()}
+                                worksheet={active_worksheet.clone()}
+                                db_tree={(*db_tree).clone()}
+                                on_change_sql={update_active_sql}
+                                on_open_table={open_table_in_databases.clone()}
+                                on_refresh_db={refresh_all.clone()}
                                 on_notify={show_toast.clone()}
                             />
                         },
-                        None => match *active_section {
-                            NavSection::Home => html! {
-                                <HomePage
-                                    db_tree={(*db_tree).clone()}
-                                    on_navigate={on_navigate.clone()}
-                                    on_new_sql={open_new_sql_default.clone()}
-                                    on_reuse_sql={open_sql_tab.clone()}
-                                />
-                            },
-                            NavSection::Upload => html! {
-                                <UploadPage
-                                    active_role={(*active_role).clone()}
-                                    on_upload_success={{
-                                        let refresh_db = refresh_db.clone();
-                                        let open_table_tab = open_table_tab.clone();
-                                        let show_toast = show_toast.clone();
-                                        Callback::from(move |(schema, table): (String, String)| {
-                                            refresh_db.emit(());
-                                            show_toast.emit(format!("CSV cargado en {schema}.{table}"));
-                                            open_table_tab.emit((schema, table));
-                                        })
-                                    }}
-                                />
-                            },
-                            NavSection::Databases => html! {
-                                <DatabasesPage
-                                    db_tree={(*db_tree).clone()}
-                                    filter_schema={None::<String>}
-                                    active_role={(*active_role).clone()}
-                                    on_refresh={refresh_db.clone()}
-                                    on_open_table={open_table_tab.clone()}
-                                    on_open_sql={open_sql_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::Bronze => html! {
-                                <DatabasesPage
-                                    db_tree={(*db_tree).clone()}
-                                    filter_schema={Some("bronze".to_string())}
-                                    active_role={(*active_role).clone()}
-                                    on_refresh={refresh_db.clone()}
-                                    on_open_table={open_table_tab.clone()}
-                                    on_open_sql={open_sql_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::Silver => html! {
-                                <DatabasesPage
-                                    db_tree={(*db_tree).clone()}
-                                    filter_schema={Some("silver".to_string())}
-                                    active_role={(*active_role).clone()}
-                                    on_refresh={refresh_db.clone()}
-                                    on_open_table={open_table_tab.clone()}
-                                    on_open_sql={open_sql_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::Gold => html! {
-                                <DatabasesPage
-                                    db_tree={(*db_tree).clone()}
-                                    filter_schema={Some("gold".to_string())}
-                                    active_role={(*active_role).clone()}
-                                    on_refresh={refresh_db.clone()}
-                                    on_open_table={open_table_tab.clone()}
-                                    on_open_sql={open_sql_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::Pipelines => html! {
-                                <PipelinesPage
-                                    active_role={(*active_role).clone()}
-                                    on_refresh_db={refresh_db.clone()}
-                                    on_open_table={open_table_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::Dashboards => html! {
-                                <DashboardsPage db_tree={(*db_tree).clone()} />
-                            },
-                            NavSection::Diagram => html! {
-                                <DiagramPage
-                                    db_tree={(*db_tree).clone()}
-                                    active_role={(*active_role).clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::History => html! {
-                                <HistoryPage on_reuse_sql={open_sql_tab.clone()} />
-                            },
-                            NavSection::SavedQueries => html! {
-                                <SavedQueriesPage
-                                    on_open_sql={open_sql_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::AgentStudio => html! {
-                                <AgentStudioPage
-                                    active_role={(*active_role).clone()}
-                                    on_open_sql={open_sql_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::SemanticViews => html! {
-                                <SemanticViewsPage
-                                    active_role={(*active_role).clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::McpTools => html! {
-                                <McpToolsPage />
-                            },
-                            NavSection::MlModels => html! {
-                                <MlModelsPage
-                                    active_role={(*active_role).clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::Catalog => html! {
-                                <CatalogPage
-                                    active_role={(*active_role).clone()}
-                                    on_open_table={open_table_tab.clone()}
-                                    on_notify={show_toast.clone()}
-                                />
-                            },
-                            NavSection::Governance => html! {
-                                <GovernancePage
-                                    active_role={(*active_role).clone()}
-                                    on_change_role={on_change_role.clone()}
-                                />
-                            },
-                            NavSection::Automations => html! {
-                                <AutomationsPage on_notify={show_toast.clone()} />
-                            },
-                            NavSection::Search => html! {
-                                <SearchPage
-                                    db_tree={(*db_tree).clone()}
-                                    on_open_table={open_table_tab.clone()}
-                                    on_open_sql={open_sql_tab.clone()}
-                                    on_navigate={on_navigate.clone()}
-                                />
-                            },
-                            NavSection::Settings | NavSection::Worksheets => html! {
-                                <SettingsPage
-                                    dark_mode={*dark_mode}
-                                    active_role={(*active_role).clone()}
-                                    on_toggle_theme={toggle_theme.clone()}
-                                />
-                            },
+                        NavSection::Dashboards => html! {
+                            <DashboardsPage
+                                db_tree={(*db_tree).clone()}
+                                initial_table={(*selected_dashboard_table).clone()}
+                                on_open_sql={open_sql_in_worksheet.clone()}
+                                on_navigate_upload={on_navigate.reform(|_| NavSection::Upload)}
+                            />
+                        },
+                        NavSection::Databases => html! {
+                            <DatabasesPage
+                                db_tree={(*db_tree).clone()}
+                                selected_table={(*selected_db_table).clone()}
+                                on_select_table={{
+                                    let selected_db_table = selected_db_table.clone();
+                                    Callback::from(move |sel| selected_db_table.set(sel))
+                                }}
+                                on_refresh={refresh_all.clone()}
+                                on_open_sql={open_sql_in_worksheet.clone()}
+                                on_open_dashboard={open_table_in_dashboard.clone()}
+                                on_navigate_upload={on_navigate.reform(|_| NavSection::Upload)}
+                                on_notify={show_toast.clone()}
+                            />
+                        },
+                        NavSection::Upload => html! {
+                            <UploadPage
+                                db_tree={(*db_tree).clone()}
+                                on_upload_success={{
+                                    let refresh_all = refresh_all.clone();
+                                    let show_toast = show_toast.clone();
+                                    Callback::from(move |(schema, table): (String, String)| {
+                                        refresh_all.emit(());
+                                        show_toast.emit(format!("Tabla {schema}.{table} cargada correctamente."));
+                                    })
+                                }}
+                                on_open_table={open_table_in_databases.clone()}
+                                on_open_sql={open_sql_in_worksheet.clone()}
+                                on_open_dashboard={open_table_in_dashboard.clone()}
+                            />
+                        },
+                        NavSection::History => html! {
+                            <HistoryPage
+                                on_open_sql={open_sql_in_worksheet.clone()}
+                                on_notify={show_toast.clone()}
+                            />
                         },
                     } }
                 </div>
@@ -516,8 +379,9 @@ fn app() -> Html {
             { if let Some(msg) = (*toast).as_ref() {
                 let toast_c = toast.clone();
                 html! {
-                    <div class="toast" onclick={Callback::from(move |_| toast_c.set(None))}>
-                        { msg }
+                    <div class="toast" onclick={Callback::from(move |_| toast_c.set(None))} title="Click para cerrar">
+                        <span style="color: #34d399; display: flex;">{ icon_check(14) }</span>
+                        <span>{ msg }</span>
                     </div>
                 }
             } else { html! {} } }
