@@ -10,7 +10,18 @@ use crate::models::{
     TableDetailResponse, UploadCsvResponse,
 };
 
+const COMPILED_API_BASE: Option<&str> = option_env!("TEINOR_API_BASE");
+
 pub fn api_base() -> String {
+    if let Some(configured) = COMPILED_API_BASE {
+        let trimmed = configured.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            if trimmed.ends_with("/api") {
+                return trimmed.to_string();
+            }
+            return format!("{trimmed}/api");
+        }
+    }
     let host = web_sys::window()
         .and_then(|w| w.location().hostname().ok())
         .unwrap_or_default();
@@ -36,11 +47,12 @@ async fn parse_json<T: serde::de::DeserializeOwned>(
 }
 
 async fn get_json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, String> {
-    let url = format!("{}{path}", api_base());
+    let base = api_base();
+    let url = format!("{base}{path}");
     let resp = Request::get(&url)
         .send()
         .await
-        .map_err(|e| format!("Sin conexión con el servidor FastAPI (puerto 8000): {e}"))?;
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
     parse_json(resp).await
 }
 
@@ -48,13 +60,14 @@ async fn post_json<B: Serialize, T: serde::de::DeserializeOwned>(
     path: &str,
     body: &B,
 ) -> Result<T, String> {
-    let url = format!("{}{path}", api_base());
+    let base = api_base();
+    let url = format!("{base}{path}");
     let resp = Request::post(&url)
         .json(body)
         .map_err(|e| format!("Error al serializar la solicitud: {e}"))?
         .send()
         .await
-        .map_err(|e| format!("Sin conexión con el servidor FastAPI (puerto 8000): {e}"))?;
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
     parse_json(resp).await
 }
 
@@ -140,10 +153,11 @@ pub async fn upload_csv(
     opts.set_body(&form);
 
     let window = web_sys::window().ok_or_else(|| "Ventana no disponible.".to_string())?;
-    let url = format!("{}/upload/csv", api_base());
+    let base = api_base();
+    let url = format!("{base}/upload/csv");
     let resp_val = JsFuture::from(window.fetch_with_str_and_init(&url, &opts))
         .await
-        .map_err(|e| format!("Sin conexión con el servidor FastAPI (puerto 8000): {e:?}"))?;
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e:?}"))?;
 
     let resp: Response = resp_val
         .dyn_into()
