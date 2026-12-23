@@ -4,11 +4,12 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::components::icons::{
-    icon_alert, icon_check, icon_dashboard, icon_file_csv, icon_play, icon_table, icon_upload,
+    icon_alert, icon_check, icon_dashboard, icon_file_csv, icon_history, icon_play, icon_refresh,
+    icon_table, icon_upload,
 };
 use crate::models::{
     format_bytes, format_int_commas, is_valid_identifier, parse_csv_preview, sanitize_table_name,
-    DatabaseTreeResponse, UploadCsvResponse,
+    DatabaseTreeResponse, UploadCsvResponse, UploadHistoryItem,
 };
 
 #[derive(Properties, PartialEq)]
@@ -35,6 +36,27 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
     let uploading = use_state(|| false);
     let error = use_state(|| None::<String>);
     let result = use_state(|| None::<UploadCsvResponse>);
+
+    // Real upload history (/api/upload/history)
+    let history = use_state(Vec::<UploadHistoryItem>::new);
+    let history_loading = use_state(|| false);
+    let history_tick = use_state(|| 0u32);
+
+    {
+        let tick = *history_tick;
+        let history = history.clone();
+        let history_loading = history_loading.clone();
+        use_effect_with(tick, move |_| {
+            spawn_local(async move {
+                history_loading.set(true);
+                if let Ok(items) = api::get_upload_history(50).await {
+                    history.set(items);
+                }
+                history_loading.set(false);
+            });
+            || ()
+        });
+    }
 
     let process_file = {
         let selected_file = selected_file.clone();
@@ -143,6 +165,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
         let uploading = uploading.clone();
         let error = error.clone();
         let result = result.clone();
+        let history_tick = history_tick.clone();
         let on_upload_success = props.on_upload_success.clone();
         Callback::from(move |e: SubmitEvent| {
             e.prevent_default();
@@ -169,6 +192,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
             let uploading = uploading.clone();
             let error = error.clone();
             let result = result.clone();
+            let history_tick = history_tick.clone();
             let on_upload_success = on_upload_success.clone();
             spawn_local(async move {
                 uploading.set(true);
@@ -178,9 +202,13 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                         let s = res.schema_name.clone();
                         let t = res.table_name.clone();
                         result.set(Some(res));
+                        history_tick.set(*history_tick + 1);
                         on_upload_success.emit((s, t));
                     }
-                    Err(err) => error.set(Some(err)),
+                    Err(err) => {
+                        error.set(Some(err));
+                        history_tick.set(*history_tick + 1);
+                    }
                 }
                 uploading.set(false);
             });
@@ -208,7 +236,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                     <div>
                         <h1 class="page-title">{ "Add Data · Carga de CSV" }</h1>
                         <p class="page-desc">
-                            { "Importa archivos CSV directamente hacia SQLite en las capas Bronze, Silver o Gold." }
+                            { "Importa archivos CSV hacia SQLite en las capas Bronze, Silver o Gold con historial persistente de cargas." }
                         </p>
                     </div>
                 </div>
@@ -220,7 +248,7 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                                 { icon_upload(14) }
                                 <span>{ "Cargar archivo CSV en tabla" }</span>
                             </span>
-                            <span class="badge">{ "POST /api/upload/csv" }</span>
+                            <span class="badge mono">{ "POST /api/upload/csv" }</span>
                         </div>
 
                         <div class="card-body stack" style="gap: 14px;">
@@ -537,6 +565,79 @@ pub fn upload_page(props: &UploadPageProps) -> Html {
                         </div>
                     }
                 } else { html! {} } }
+
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title">
+                            { icon_history(14) }
+                            <span>{ format!("Historial de cargas ({})", history.len()) }</span>
+                        </span>
+                        <button
+                            class="btn btn-sm btn-ghost"
+                            disabled={*history_loading}
+                            onclick={{
+                                let history_tick = history_tick.clone();
+                                Callback::from(move |_| history_tick.set(*history_tick + 1))
+                            }}
+                        >
+                            { icon_refresh(12) }
+                            <span>{ "Actualizar" }</span>
+                        </button>
+                    </div>
+                    { if history.is_empty() {
+                        html! {
+                            <div class="card-body muted" style="font-size: 12px;">
+                                { if *history_loading { "Cargando historial…" } else { "Aún no hay cargas CSV registradas." } }
+                            </div>
+                        }
+                    } else {
+                        html! {
+                            <div style="overflow-x: auto;">
+                                <table class="simple-table">
+                                    <thead>
+                                        <tr>
+                                            <th>{ "Archivo" }</th>
+                                            <th>{ "Destino" }</th>
+                                            <th>{ "Modo" }</th>
+                                            <th style="text-align: right;">{ "Filas" }</th>
+                                            <th>{ "Estado" }</th>
+                                            <th>{ "Fecha" }</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        { for history.iter().map(|h| {
+                                            let ok = h.status == "Success";
+                                            let dest = if h.table_name.is_empty() {
+                                                h.schema_name.clone()
+                                            } else {
+                                                format!("{}.{}", h.schema_name, h.table_name)
+                                            };
+                                            html! {
+                                                <tr>
+                                                    <td class="mono">{ &h.file_name }</td>
+                                                    <td class="mono">{ dest }</td>
+                                                    <td><span class="badge mono" style="font-size: 10.5px;">{ &h.mode }</span></td>
+                                                    <td class="mono tabular" style="text-align: right;">
+                                                        { h.rows_inserted.map(format_int_commas).unwrap_or_else(|| "0".into()) }
+                                                    </td>
+                                                    <td title={h.error_message.clone().unwrap_or_default()}>
+                                                        <span class={if ok { "badge badge-ok" } else { "badge badge-err" }}>
+                                                            { &h.status }
+                                                        </span>
+                                                        { if let Some(msg) = h.error_message.as_ref() {
+                                                            html! { <div class="muted" style="font-size: 11px; margin-top: 2px;">{ msg }</div> }
+                                                        } else { html! {} } }
+                                                    </td>
+                                                    <td class="mono muted" style="font-size: 11px;">{ &h.created_at }</td>
+                                                </tr>
+                                            }
+                                        }) }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    } }
+                </div>
             </div>
         </div>
     }

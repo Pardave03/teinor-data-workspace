@@ -1,13 +1,15 @@
 use gloo_net::http::Request;
 use serde::Serialize;
+use serde_json::json;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{File, FormData, RequestInit, RequestMode, Response};
 
 use crate::models::{
-    DashboardSummaryResponse, DatabaseTreeResponse, ErrorDetail, HealthResponse,
-    QueryExecuteRequest, QueryExecuteResponse, QueryHistoryItem, QueryHistoryResponse,
-    TableDetailResponse, UploadCsvResponse,
+    CatalogEntry, ColumnInfo, CreateTableResponse, DashboardSummaryResponse, DatabaseTreeResponse,
+    ErrorDetail, HealthResponse, QueryExecuteRequest, QueryExecuteResponse, QueryExplainResponse,
+    QueryHistoryItem, QueryHistoryResponse, SavedQueryRecord, TableDetailResponse,
+    UploadCsvResponse, UploadHistoryItem,
 };
 
 const COMPILED_API_BASE: Option<&str> = option_env!("TEINOR_API_BASE");
@@ -71,6 +73,37 @@ async fn post_json<B: Serialize, T: serde::de::DeserializeOwned>(
     parse_json(resp).await
 }
 
+async fn put_json<B: Serialize, T: serde::de::DeserializeOwned>(
+    path: &str,
+    body: &B,
+) -> Result<T, String> {
+    let base = api_base();
+    let url = format!("{base}{path}");
+    let resp = Request::put(&url)
+        .json(body)
+        .map_err(|e| format!("Error al serializar la solicitud: {e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
+    parse_json(resp).await
+}
+
+async fn delete_req(path: &str) -> Result<(), String> {
+    let base = api_base();
+    let url = format!("{base}{path}");
+    let resp = Request::delete(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
+    if resp.ok() {
+        Ok(())
+    } else if let Ok(err) = resp.json::<ErrorDetail>().await {
+        Err(err.detail)
+    } else {
+        Err(format!("Error HTTP {}", resp.status()))
+    }
+}
+
 pub async fn get_health() -> Result<HealthResponse, String> {
     get_json("/health").await
 }
@@ -85,6 +118,41 @@ pub async fn get_table_details(schema: &str, table: &str) -> Result<TableDetailR
     get_json(&format!("/databases/tables/{enc_schema}/{enc_table}")).await
 }
 
+pub async fn create_table(
+    schema_name: &str,
+    table_name: &str,
+    description: &str,
+    columns: Vec<ColumnInfo>,
+) -> Result<CreateTableResponse, String> {
+    post_json(
+        "/databases/tables",
+        &json!({
+            "schema_name": schema_name,
+            "table_name": table_name,
+            "description": description,
+            "columns": columns
+        }),
+    )
+    .await
+}
+
+pub async fn get_catalog() -> Result<Vec<CatalogEntry>, String> {
+    get_json("/catalog").await
+}
+
+pub async fn update_catalog(
+    table: &str,
+    description: &str,
+    owner: &str,
+) -> Result<CatalogEntry, String> {
+    let enc_table = String::from(js_sys::encode_uri_component(table));
+    put_json(
+        &format!("/catalog/{enc_table}"),
+        &json!({ "description": description, "owner": owner }),
+    )
+    .await
+}
+
 pub async fn execute_query(sql: &str, limit: usize) -> Result<QueryExecuteResponse, String> {
     let clamped = limit.clamp(1, 5000);
     post_json(
@@ -92,6 +160,17 @@ pub async fn execute_query(sql: &str, limit: usize) -> Result<QueryExecuteRespon
         &QueryExecuteRequest {
             sql: sql.to_string(),
             limit: clamped,
+        },
+    )
+    .await
+}
+
+pub async fn explain_query(sql: &str) -> Result<QueryExplainResponse, String> {
+    post_json(
+        "/query/explain",
+        &QueryExecuteRequest {
+            sql: sql.to_string(),
+            limit: 500,
         },
     )
     .await
@@ -118,6 +197,51 @@ pub async fn get_query_history_by_id(id: i64) -> Result<QueryHistoryItem, String
     get_json(&format!("/query/history/{id}")).await
 }
 
+pub async fn get_saved_queries() -> Result<Vec<SavedQueryRecord>, String> {
+    get_json("/saved-queries").await
+}
+
+pub async fn create_saved_query(
+    name: &str,
+    folder: &str,
+    description: &str,
+    sql: &str,
+) -> Result<SavedQueryRecord, String> {
+    post_json(
+        "/saved-queries",
+        &json!({
+            "name": name,
+            "folder": folder,
+            "description": description,
+            "sql": sql
+        }),
+    )
+    .await
+}
+
+pub async fn update_saved_query(
+    id: i64,
+    name: &str,
+    folder: &str,
+    description: &str,
+    sql: &str,
+) -> Result<SavedQueryRecord, String> {
+    put_json(
+        &format!("/saved-queries/{id}"),
+        &json!({
+            "name": name,
+            "folder": folder,
+            "description": description,
+            "sql": sql
+        }),
+    )
+    .await
+}
+
+pub async fn delete_saved_query(id: i64) -> Result<(), String> {
+    delete_req(&format!("/saved-queries/{id}")).await
+}
+
 pub async fn get_dashboard_summary(
     table_name: Option<&str>,
 ) -> Result<DashboardSummaryResponse, String> {
@@ -127,6 +251,11 @@ pub async fn get_dashboard_summary(
         path.push_str(&format!("?table_name={encoded}"));
     }
     get_json(&path).await
+}
+
+pub async fn get_upload_history(limit: usize) -> Result<Vec<UploadHistoryItem>, String> {
+    let clamped = limit.clamp(1, 200);
+    get_json(&format!("/upload/history?limit={clamped}")).await
 }
 
 pub async fn upload_csv(
