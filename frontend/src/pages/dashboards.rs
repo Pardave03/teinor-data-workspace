@@ -5,10 +5,11 @@ use yew::prelude::*;
 use crate::api;
 use crate::charts::{ChartKind, SvgChart};
 use crate::components::icons::{
-    icon_alert, icon_dashboard, icon_play, icon_refresh, icon_table, icon_upload,
+    icon_alert, icon_dashboard, icon_layers, icon_play, icon_refresh, icon_table, icon_upload,
 };
 use crate::models::{
-    format_decimal_commas, format_int_commas, DashboardSummaryResponse, DatabaseTreeResponse,
+    format_decimal_commas, format_int_commas, CatalogEntry, DashboardSummaryResponse,
+    DatabaseTreeResponse,
 };
 
 #[derive(Properties, PartialEq)]
@@ -23,6 +24,7 @@ pub struct DashboardsPageProps {
 pub fn dashboards_page(props: &DashboardsPageProps) -> Html {
     let selected_table = use_state(|| props.initial_table.clone().unwrap_or_default());
     let summary = use_state(|| None::<DashboardSummaryResponse>);
+    let catalog = use_state(Vec::<CatalogEntry>::new);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
     let reload_tick = use_state(|| 0u32);
@@ -42,6 +44,7 @@ pub fn dashboards_page(props: &DashboardsPageProps) -> Html {
         let selected = (*selected_table).clone();
         let tick = *reload_tick;
         let summary = summary.clone();
+        let catalog = catalog.clone();
         let loading = loading.clone();
         let error = error.clone();
         use_effect_with((selected.clone(), tick), move |_| {
@@ -56,6 +59,9 @@ pub fn dashboards_page(props: &DashboardsPageProps) -> Html {
                 match api::get_dashboard_summary(arg).await {
                     Ok(s) => summary.set(Some(s)),
                     Err(e) => error.set(Some(e)),
+                }
+                if let Ok(entries) = api::get_catalog().await {
+                    catalog.set(entries);
                 }
                 loading.set(false);
             });
@@ -72,6 +78,35 @@ pub fn dashboards_page(props: &DashboardsPageProps) -> Html {
     let analyzed_opt = summary
         .as_ref()
         .and_then(|s| s.analyzed_table.clone());
+
+    let layer_stats: Vec<(&'static str, &'static str, usize, i64)> = [
+        ("bronze", "Bronze"),
+        ("silver", "Silver"),
+        ("gold", "Gold"),
+    ]
+    .iter()
+    .map(|(key, label)| {
+        if !catalog.is_empty() {
+            let matching: Vec<&CatalogEntry> = catalog
+                .iter()
+                .filter(|c| c.schema_name.eq_ignore_ascii_case(key))
+                .collect();
+            let tbl_count = matching.len();
+            let row_sum: i64 = matching.iter().map(|c| c.row_count).sum();
+            (*key, *label, tbl_count, row_sum)
+        } else {
+            let tbl_count = props
+                .db_tree
+                .as_ref()
+                .map(|t| t.tables_for(key).len())
+                .unwrap_or(0);
+            (*key, *label, tbl_count, 0)
+        }
+    })
+    .collect();
+
+    let total_layer_rows: i64 = layer_stats.iter().map(|(_, _, _, r)| *r).sum();
+    let total_layer_tables: usize = layer_stats.iter().map(|(_, _, t, _)| *t).sum();
 
     html! {
         <div class="page-scroll">
@@ -90,7 +125,7 @@ pub fn dashboards_page(props: &DashboardsPageProps) -> Html {
                             } else { html! {} } }
                         </div>
                         <p class="page-desc">
-                            { "Indicadores clave y series agregadas directamente desde SQLite mediante FastAPI." }
+                            { "Indicadores clave, distribución por capas Medallion y series agregadas directamente desde SQLite." }
                         </p>
                     </div>
 
@@ -214,6 +249,54 @@ pub fn dashboards_page(props: &DashboardsPageProps) -> Html {
                                         <span class="kpi-sub">
                                             { if s.total_revenue.is_some() { "Calculado en el backend" } else { "Requiere monto o cantidad × precio" } }
                                         </span>
+                                    </div>
+                                </div>
+
+                                <div class="card">
+                                    <div class="card-header">
+                                        <span class="card-title">
+                                            { icon_layers(14) }
+                                            <span>{ "Distribución de datos por capas" }</span>
+                                        </span>
+                                        <span class="badge tabular">
+                                            { format!("{} datasets · {} filas", total_layer_tables, format_int_commas(total_layer_rows)) }
+                                        </span>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="medallion-cards-3">
+                                            { for layer_stats.iter().map(|(key, label, tbl_n, row_n)| {
+                                                let pct = if total_layer_rows > 0 {
+                                                    ((*row_n as f64) / (total_layer_rows as f64) * 100.0).clamp(0.0, 100.0)
+                                                } else if total_layer_tables > 0 {
+                                                    ((*tbl_n as f64) / (total_layer_tables as f64) * 100.0).clamp(0.0, 100.0)
+                                                } else {
+                                                    0.0
+                                                };
+                                                let bar_color = format!("var(--{key})");
+                                                html! {
+                                                    <div class="medallion-item">
+                                                        <div class="row-between">
+                                                            <div class="row" style="gap: 7px;">
+                                                                <span class={format!("layer-dot {key}")} />
+                                                                <strong style="font-size: 12.5px;">{ *label }</strong>
+                                                            </div>
+                                                            <span class={format!("badge badge-{key} tabular")}>
+                                                                { format!("{tbl_n} tabla{}", if *tbl_n == 1 { "" } else { "s" }) }
+                                                            </span>
+                                                        </div>
+                                                        <div class="row-between" style="font-size: 11.5px;">
+                                                            <span class="mono tabular" style="font-weight: 600; color: var(--text);">
+                                                                { format!("{} filas", format_int_commas(*row_n)) }
+                                                            </span>
+                                                            <span class="muted tabular">{ format!("{pct:.0}%") }</span>
+                                                        </div>
+                                                        <div style="height: 6px; border-radius: 999px; background: var(--bg-surface); border: 1px solid var(--border-subtle); overflow: hidden;">
+                                                            <div style={format!("width: {pct:.1}%; height: 100%; background: {bar_color}; border-radius: 999px; transition: width 0.2s ease;")} />
+                                                        </div>
+                                                    </div>
+                                                }
+                                            }) }
+                                        </div>
                                     </div>
                                 </div>
 
