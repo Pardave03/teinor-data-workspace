@@ -48,6 +48,7 @@ class WorkspaceFileUpdate(WorkspaceFileCreate):
 class WorkspaceFileResponse(BaseModel):
     id: int
     workspace_id: int
+    folder_id: Optional[int] = None
     name: str
     content: str
     created_at: str
@@ -57,6 +58,7 @@ class WorkspaceFileResponse(BaseModel):
 class WorkspaceFileSummary(BaseModel):
     id: int
     workspace_id: int
+    folder_id: Optional[int] = None
     name: str
     created_at: str
     updated_at: str
@@ -64,6 +66,52 @@ class WorkspaceFileSummary(BaseModel):
 
 class WorkspaceFileListResponse(BaseModel):
     items: list[WorkspaceFileSummary]
+
+
+class WorkspaceFolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    parent_folder_id: Optional[int] = Field(default=None, ge=1)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("El nombre de la carpeta no puede estar vacío.")
+        return value
+
+
+class WorkspaceFolderRename(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("El nombre de la carpeta no puede estar vacío.")
+        return value
+
+
+class WorkspaceFolderMove(BaseModel):
+    parent_folder_id: Optional[int] = Field(default=None, ge=1)
+
+
+class WorkspaceFileMove(BaseModel):
+    folder_id: Optional[int] = Field(default=None, ge=1)
+
+
+class WorkspaceFolderResponse(BaseModel):
+    id: int
+    workspace_id: int
+    parent_folder_id: Optional[int]
+    name: str
+    created_at: str
+    updated_at: str
+
+
+class WorkspaceFolderListResponse(BaseModel):
+    items: list[WorkspaceFolderResponse]
 
 
 class WorkspaceFileDuplicate(BaseModel):

@@ -1,6 +1,6 @@
 # Workspaces — archivos SQL
 
-La primera etapa de Workspaces persiste archivos SQL en la base SQLite actual. No crea una base separada, no ejecuta el contenido y no modifica los datasets. Los archivos se ejecutan únicamente desde el endpoint existente de consultas de solo lectura.
+Workspaces persiste carpetas y archivos SQL en la base SQLite actual. No crea una base separada, no ejecuta el contenido y no modifica los datasets. Los archivos se ejecutan únicamente desde el endpoint existente de consultas de solo lectura.
 
 ## Esquema
 
@@ -12,9 +12,13 @@ La migración 3 crea:
 
 Las inserciones y cambios usan transacciones a través de `get_connection()`. Los nombres se validan con Pydantic y las sentencias SQL usan parámetros. Antes de cambiar, obtener, duplicar o borrar un archivo, el servicio filtra por `workspace_id` e `id`, así que el ID de un archivo no permite cruzar Workspaces.
 
+La migración versionada 4 crea `workspace_folders` con `workspace_id`, `parent_folder_id`, nombre y fechas; añade `workspace_files.folder_id` nullable; y crea índices para jerarquía y listados. Las filas existentes de `workspace_files` conservan `folder_id = NULL`, por lo que siguen en la raíz sin reconstruir ni copiar la tabla. Una clave foránea compuesta valida que una carpeta padre pertenezca al mismo Workspace. Triggers SQLite protegen también las inserciones/actualizaciones directas de archivos contra una carpeta de otro Workspace. Un índice único por `(workspace_id, parent_folder_id, name)` (raíz normalizada) evita duplicados de carpeta en una ubicación.
+
+La API devuelve carpetas como lista plana: `parent_folder_id` permite construir el árbol en el consumidor. Para mover una carpeta se usa `PATCH /api/workspaces/{workspace_id}/folders/{folder_id}/move`; el servicio rechaza ciclos al comprobar la descendencia antes de guardar. `DELETE` solo permite carpetas sin archivos ni subcarpetas. Los movimientos de archivos modifican únicamente `folder_id`, de modo que nombre, contenido y fechas quedan intactos. Por compatibilidad con la restricción existente de la primera etapa, los nombres de archivo siguen siendo únicos en todo el Workspace, no solo por carpeta.
+
 ## Rutas
 
-Ver [API_CONTRACT.md](API_CONTRACT.md), sección 8. El endpoint de duplicado permite omitir el body; genera `nombre (copy).sql` y agrega un número cuando ya existe. Un body opcional `{"name":"copia.sql"}` permite elegir el nombre.
+Ver [API_CONTRACT.md](API_CONTRACT.md), sección 8. El endpoint de duplicado permite omitir el body; genera `nombre (copy).sql` y agrega un número cuando ya existe. Un body opcional `{"name":"copia.sql"}` permite elegir el nombre. Las rutas de carpetas listan, crean, consultan, renombran, reorganizan y eliminan carpetas vacías. `GET .../folders/{folder_id}/files` devuelve metadatos de los archivos contenidos.
 
 ## Prueba local
 
@@ -37,4 +41,12 @@ curl -X POST http://localhost:8000/api/workspaces/1/files \
   -d '{"name":"ventas.sql","content":"SELECT * FROM ventas LIMIT 20;"}'
 
 curl http://localhost:8000/api/workspaces/1/files
+
+curl -X POST http://localhost:8000/api/workspaces/1/folders \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"reportes"}'
+
+curl -X PATCH http://localhost:8000/api/workspaces/1/files/1/move \
+  -H 'Content-Type: application/json' \
+  -d '{"folder_id":1}'
 ```

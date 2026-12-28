@@ -178,9 +178,9 @@ Retorna métricas globales (`total_tables`, `total_records`) y métricas dinámi
 
 `GET /api/upload/history?limit=50` retorna cargas recientes (`id`, `file_name`, `schema_name`, `table_name`, `rows_inserted`, `mode`, `status`, `role_used`, `created_at`). El historial actual registra operaciones exitosas; los rechazos de validación no se guardan.
 
-## 8. Workspaces (primera etapa: archivos SQL)
+## 8. Workspaces (archivos SQL y carpetas)
 
-Los Workspaces se guardan en la misma base SQLite mediante la migración versionada 3. Esta API no implementa autenticación, carpetas ni ejecución de SQL. Guardar y duplicar un archivo solo persiste texto; para ejecutar consultas se debe usar `POST /api/query/execute`, que mantiene sus controles de solo lectura.
+Los Workspaces se guardan en la misma base SQLite mediante las migraciones versionadas 3 y 4. Esta API no implementa autenticación ni ejecución de SQL. Guardar y duplicar un archivo solo persiste texto; para ejecutar consultas se debe usar `POST /api/query/execute`, que mantiene sus controles de solo lectura.
 
 ### `GET /api/workspaces`
 Lista Workspaces con `{ "items": [...] }`. Cada objeto incluye `id`, `name`, `description`, `created_at` y `updated_at`.
@@ -201,7 +201,7 @@ Obtiene un Workspace por su ID (`200`) o devuelve `404` si no existe.
 Lista metadatos de archivos SQL (sin cargar sus contenidos) en orden de modificación descendente con `{ "items": [...] }`. Para leer el contenido se usa la ruta de detalle por `file_id`.
 
 ### `POST /api/workspaces/{workspace_id}/files`
-Crea un archivo y devuelve `201 Created` con su ID, Workspace, nombre, contenido y fechas.
+Crea un archivo en la raíz del Workspace y devuelve `201 Created` con su ID, Workspace, ubicación (`folder_id: null`), nombre, contenido y fechas.
 
 ```json
 {"name":"ventas.sql","content":"SELECT * FROM ventas LIMIT 20;"}
@@ -222,6 +222,66 @@ Elimina el archivo y responde `204 No Content`. El borrado en cascada elimina lo
 
 ### `POST /api/workspaces/{workspace_id}/files/{file_id}/duplicate`
 Duplica el nombre y contenido. Sin body genera un nombre como `ventas (copy).sql`; también acepta `{"name":"ventas_backup.sql"}`. Responde `201 Created`.
+
+### `GET /api/workspaces/{workspace_id}/folders`
+Lista todas las carpetas del Workspace como una lista plana con `id`, `workspace_id`, `parent_folder_id`, `name` y fechas. Las raíces tienen `parent_folder_id: null`; las subcarpetas apuntan a su padre.
+
+### `POST /api/workspaces/{workspace_id}/folders`
+Crea una carpeta raíz o subcarpeta. `parent_folder_id` se puede omitir o enviar como `null` para la raíz.
+
+```json
+{"name":"reportes","parent_folder_id":null}
+```
+
+Para crear una subcarpeta se envía el ID del padre:
+
+```json
+{"name":"mensuales","parent_folder_id":12}
+```
+
+Devuelve `201 Created` con el objeto carpeta.
+
+### `GET /api/workspaces/{workspace_id}/folders/{folder_id}`
+Devuelve detalles de una carpeta. Si no existe o pertenece a otro Workspace, devuelve `404`.
+
+### `PUT /api/workspaces/{workspace_id}/folders/{folder_id}`
+Renombra la carpeta sin cambiar su ubicación.
+
+```json
+{"name":"reportes_financieros"}
+```
+
+Devuelve la carpeta actualizada. Un nombre duplicado entre carpetas hermanas devuelve `409`.
+
+### `PATCH /api/workspaces/{workspace_id}/folders/{folder_id}/move`
+Mueve o reorganiza una carpeta. Enviar un padre existente del mismo Workspace para hacerla subcarpeta; enviar `null` la devuelve a la raíz.
+
+```json
+{"parent_folder_id":12}
+```
+
+Moverla a sí misma o a una descendiente devuelve `409`; una carpeta padre ajena o inexistente devuelve `404`.
+
+### `DELETE /api/workspaces/{workspace_id}/folders/{folder_id}`
+Elimina una carpeta únicamente si no contiene archivos ni subcarpetas. Devuelve `204 No Content`; si no está vacía, `409 Conflict`.
+
+### `GET /api/workspaces/{workspace_id}/folders/{folder_id}/files`
+Lista los metadatos de archivos de esa carpeta (sin contenido). El contenido se recupera con el endpoint de detalle de archivo.
+
+### `PATCH /api/workspaces/{workspace_id}/files/{file_id}/move`
+Mueve un archivo a una carpeta del mismo Workspace o a la raíz. El movimiento solo cambia `folder_id`; el contenido, nombre y fechas del archivo se conservan.
+
+```json
+{"folder_id":12}
+```
+
+Para moverlo a la raíz:
+
+```json
+{"folder_id":null}
+```
+
+La carpeta inexistente o perteneciente a otro Workspace devuelve `404`. Los archivos conservan la restricción previa de nombres únicos por Workspace, incluso si están en carpetas diferentes.
 
 Los nombres de Workspace (1–200 caracteres) y archivo (1–255) no pueden estar vacíos; los nombres de archivos son únicos dentro de cada Workspace, ignorando mayúsculas. El contenido admite hasta 2,000,000 caracteres. Errores de validación Pydantic responden `422`, IDs u objetos ausentes `404`, y nombres duplicados `409`.
 

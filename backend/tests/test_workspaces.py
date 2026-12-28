@@ -8,7 +8,11 @@ from pydantic import ValidationError
 
 import app.database as db
 from app.main import app
-from app.models.workspace import WorkspaceCreate, WorkspaceFileCreate, WorkspaceFileUpdate
+from app.models.workspace import (
+    WorkspaceCreate,
+    WorkspaceFileCreate,
+    WorkspaceFileUpdate,
+)
 from app.routers.workspaces import (
     create_workspace,
     create_workspace_file,
@@ -20,7 +24,17 @@ from app.routers.workspaces import (
     list_workspaces,
     update_workspace_file,
 )
-from app.services.workspace_service import update_workspace_file as update_workspace_file_service
+from app.services.workspace_service import (
+    create_workspace_folder,
+    delete_workspace_folder,
+    get_workspace_folder,
+    list_folder_files,
+    list_workspace_folders,
+    move_workspace_file,
+    move_workspace_folder,
+    rename_workspace_folder,
+    update_workspace_file as update_workspace_file_service,
+)
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -133,16 +147,41 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(loaded_workspace["name"], "Persistent")
         self.assertEqual(loaded_file["content"], "SELECT 'saved';")
 
-    def test_migration_v3_adds_only_workspace_tables_and_foreign_key(self):
+    def test_migration_v4_adds_folder_tables_and_foreign_keys(self):
         with db.get_connection(readonly=True) as conn:
             self.assertEqual(conn.execute(
                 "SELECT MAX(version) FROM schema_migrations"
-            ).fetchone()[0], 3)
-            self.assertTrue(conn.execute("PRAGMA foreign_key_list(workspace_files)").fetchall())
+            ).fetchone()[0], 4)
+            file_foreign_tables = {row["table"] for row in conn.execute("PRAGMA foreign_key_list(workspace_files)")}
+            folder_foreign_tables = {row["table"] for row in conn.execute("PRAGMA foreign_key_list(workspace_folders)")}
+            self.assertIn("workspace_folders", file_foreign_tables)
+            self.assertIn("workspace_folders", folder_foreign_tables)
+            self.assertIn("workspaces", folder_foreign_tables)
             names = [row[0] for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('workspaces','workspace_files') ORDER BY name"
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('workspaces','workspace_files','workspace_folders') ORDER BY name"
             ).fetchall()]
-            self.assertEqual(names, ["workspace_files", "workspaces"])
+            self.assertEqual(names, ["workspace_files", "workspace_folders", "workspaces"])
+
+    def test_migration_v4_keeps_existing_v3_files_at_the_workspace_root(self):
+        current_path = db.DB_PATH
+        db.DB_PATH = Path(self.temp_dir.name) / "version3.sqlite"
+        try:
+            with db.get_connection() as conn:
+                conn.execute("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY)")
+                conn.executemany("INSERT INTO schema_migrations(version) VALUES(?)", [(1,), (2,), (3,)])
+                conn.execute("CREATE TABLE workspaces(id INTEGER PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT '')")
+                conn.execute("CREATE TABLE workspace_files(id INTEGER PRIMARY KEY,workspace_id INTEGER NOT NULL REFERENCES workspaces(id),name TEXT NOT NULL,content TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT '',UNIQUE(workspace_id,name))")
+                conn.execute("INSERT INTO workspaces(id,name) VALUES(1,'Legacy workspace')")
+                conn.execute("INSERT INTO workspace_files(id,workspace_id,name,content) VALUES(9,1,'legacy.sql','SELECT 9;')")
+            db.init_db()
+            with db.get_connection(readonly=True) as conn:
+                file_row = conn.execute("SELECT folder_id,name,content FROM workspace_files WHERE id=9").fetchone()
+                self.assertIsNone(file_row["folder_id"])
+                self.assertEqual(file_row["name"], "legacy.sql")
+                self.assertEqual(file_row["content"], "SELECT 9;")
+                self.assertEqual(conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 4)
+        finally:
+            db.DB_PATH = current_path
 
     def test_name_validation_strips_whitespace_and_rejects_empty_names(self):
         self.assertEqual(WorkspaceCreate(name="  Local  ").name, "Local")
@@ -156,6 +195,117 @@ class WorkspaceTests(unittest.TestCase):
         paths = set(app.openapi()["paths"])
         self.assertIn("/api/workspaces", paths)
         self.assertIn("/api/workspaces/{workspace_id}/files/{file_id}/duplicate", paths)
+        self.assertIn("/api/workspaces/{workspace_id}/folders/{folder_id}/move", paths)
+        self.assertIn("/api/workspaces/{workspace_id}/files/{file_id}/move", paths)
+
+    def test_create_list_details_and_nested_folders(self):
+        workspace = create_workspace(WorkspaceCreate(name="Folders"))
+        root = create_workspace_folder(workspace["id"], "reports")
+        child = create_workspace_folder(
+            workspace["id"], "monthly", parent_folder_id=root["id"]
+        )
+        listed = list_workspace_folders(workspace["id"])["items"]
+        self.assertEqual({row["id"] for row in listed}, {root["id"], child["id"]})
+        self.assertIsNone(get_workspace_folder(workspace["id"], root["id"])["parent_folder_id"])
+        self.assertEqual(get_workspace_folder(workspace["id"], child["id"])["parent_folder_id"], root["id"])
+
+    def test_rename_and_delete_empty_folders(self):
+        workspace = create_workspace(WorkspaceCreate(name="Rename"))
+        folder = create_workspace_folder(workspace["id"], "old")
+        renamed = rename_workspace_folder(
+            workspace["id"], folder["id"], "new"
+        )
+        self.assertEqual(renamed["name"], "new")
+        delete_workspace_folder(workspace["id"], folder["id"])
+        with self.assertRaises(HTTPException) as error:
+            get_workspace_folder(workspace["id"], folder["id"])
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_nonempty_folders_cannot_be_deleted(self):
+        workspace = create_workspace(WorkspaceCreate(name="Nonempty"))
+        parent = create_workspace_folder(workspace["id"], "parent")
+        child = create_workspace_folder(workspace["id"], "child", parent["id"])
+        create_workspace_folder(workspace["id"], "grandchild", child["id"])
+        file = create_workspace_file(workspace["id"], WorkspaceFileCreate(name="inside.sql"))
+        move_workspace_file(workspace["id"], file["id"], parent["id"])
+        for folder_id in (parent["id"], child["id"]):
+            with self.subTest(folder_id=folder_id), self.assertRaises(HTTPException) as error:
+                delete_workspace_folder(workspace["id"], folder_id)
+            self.assertEqual(error.exception.status_code, 409)
+
+    def test_file_moves_between_folders_and_root_preserve_sql_and_metadata(self):
+        workspace = create_workspace(WorkspaceCreate(name="Move"))
+        folder_a = create_workspace_folder(workspace["id"], "a")
+        folder_b = create_workspace_folder(workspace["id"], "b")
+        original = create_workspace_file(
+            workspace["id"], WorkspaceFileCreate(name="query.sql", content="SELECT 'intact';")
+        )
+        first_move = move_workspace_file(workspace["id"], original["id"], folder_a["id"])
+        self.assertEqual(list_folder_files(workspace["id"], folder_a["id"])["items"][0]["id"], original["id"])
+        second_move = move_workspace_file(workspace["id"], original["id"], folder_b["id"])
+        root_move = move_workspace_file(workspace["id"], original["id"], None)
+        for moved in (first_move, second_move, root_move):
+            self.assertEqual(moved["content"], original["content"])
+            self.assertEqual(moved["created_at"], original["created_at"])
+            self.assertEqual(moved["updated_at"], original["updated_at"])
+        self.assertEqual(first_move["folder_id"], folder_a["id"])
+        self.assertEqual(second_move["folder_id"], folder_b["id"])
+        self.assertIsNone(root_move["folder_id"])
+
+    def test_cross_workspace_folder_references_are_rejected_by_service_and_sqlite(self):
+        workspace_a = create_workspace(WorkspaceCreate(name="Folder Owner"))
+        workspace_b = create_workspace(WorkspaceCreate(name="Other Owner"))
+        foreign_folder = create_workspace_folder(workspace_b["id"], "foreign")
+        with self.assertRaises(HTTPException) as error:
+            create_workspace_folder(workspace_a["id"], "bad", foreign_folder["id"])
+        self.assertEqual(error.exception.status_code, 404)
+        file = create_workspace_file(workspace_a["id"], WorkspaceFileCreate(name="owned.sql"))
+        with self.assertRaises(HTTPException) as error:
+            move_workspace_file(workspace_a["id"], file["id"], foreign_folder["id"])
+        self.assertEqual(error.exception.status_code, 404)
+        with db.get_connection() as conn:
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO workspace_files(workspace_id,folder_id,name) VALUES(?,?,?)",
+                    (workspace_a["id"], foreign_folder["id"], "direct-sql.sql"),
+                )
+
+    def test_folder_cycles_and_duplicate_names_are_rejected(self):
+        workspace = create_workspace(WorkspaceCreate(name="Tree"))
+        root = create_workspace_folder(workspace["id"], "same")
+        sibling = create_workspace_folder(workspace["id"], "sibling", root["id"])
+        child = create_workspace_folder(workspace["id"], "child", root["id"])
+        with self.assertRaises(HTTPException) as error:
+            create_workspace_folder(workspace["id"], "same")
+        self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as error:
+            create_workspace_folder(workspace["id"], "child", root["id"])
+        self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as error:
+            move_workspace_folder(workspace["id"], root["id"], child["id"])
+        self.assertEqual(error.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as error:
+            move_workspace_folder(workspace["id"], root["id"], root["id"])
+        self.assertEqual(error.exception.status_code, 409)
+        moved = move_workspace_folder(workspace["id"], sibling["id"], None)
+        self.assertIsNone(moved["parent_folder_id"])
+
+    def test_folder_data_and_legacy_root_files_persist_across_reinitialization(self):
+        workspace = create_workspace(WorkspaceCreate(name="Migration"))
+        folder = create_workspace_folder(workspace["id"], "persisted")
+        root_file = create_workspace_file(
+            workspace["id"], WorkspaceFileCreate(name="legacy-root.sql", content="SELECT 3;")
+        )
+        nested_file = create_workspace_file(
+            workspace["id"], WorkspaceFileCreate(name="nested.sql", content="SELECT 4;")
+        )
+        move_workspace_file(workspace["id"], nested_file["id"], folder["id"])
+        db.init_db()
+        self.assertEqual(get_workspace_folder(workspace["id"], folder["id"])["name"], "persisted")
+        self.assertIsNone(get_workspace_file(workspace["id"], root_file["id"])["folder_id"])
+        self.assertEqual(get_workspace_file(workspace["id"], nested_file["id"])["folder_id"], folder["id"])
+        with db.get_connection(readonly=True) as conn:
+            self.assertEqual(conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 4)
 
 
 if __name__ == "__main__":

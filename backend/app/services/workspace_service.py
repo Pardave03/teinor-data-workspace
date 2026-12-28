@@ -6,8 +6,9 @@ from fastapi import HTTPException
 from app.database import get_connection
 
 WORKSPACE_FIELDS = "id,name,description,created_at,updated_at"
-FILE_FIELDS = "id,workspace_id,name,content,created_at,updated_at"
-FILE_SUMMARY_FIELDS = "id,workspace_id,name,created_at,updated_at"
+FILE_FIELDS = "id,workspace_id,folder_id,name,content,created_at,updated_at"
+FILE_SUMMARY_FIELDS = "id,workspace_id,folder_id,name,created_at,updated_at"
+FOLDER_FIELDS = "id,workspace_id,parent_folder_id,name,created_at,updated_at"
 
 
 def _workspace_or_404(conn: sqlite3.Connection, workspace_id: int) -> sqlite3.Row:
@@ -29,6 +30,23 @@ def _file_or_404(conn: sqlite3.Connection, workspace_id: int, file_id: int) -> s
     if row is None:
         raise HTTPException(status_code=404, detail="Archivo SQL no encontrado en este Workspace.")
     return row
+
+
+def _folder_or_404(conn: sqlite3.Connection, workspace_id: int, folder_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        f"SELECT {FOLDER_FIELDS} FROM workspace_folders WHERE workspace_id=? AND id=?",
+        (workspace_id, folder_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Carpeta no encontrada en este Workspace.")
+    return row
+
+
+def _validate_parent_folder(
+    conn: sqlite3.Connection, workspace_id: int, parent_folder_id: Optional[int]
+) -> None:
+    if parent_folder_id is not None:
+        _folder_or_404(conn, workspace_id, parent_folder_id)
 
 
 def list_workspaces() -> dict:
@@ -148,3 +166,135 @@ def duplicate_workspace_file(
         return dict(conn.execute(
             f"SELECT {FILE_FIELDS} FROM workspace_files WHERE id=?", (cursor.lastrowid,)
         ).fetchone())
+
+
+def list_workspace_folders(workspace_id: int) -> dict:
+    with get_connection(readonly=True) as conn:
+        _workspace_or_404(conn, workspace_id)
+        rows = conn.execute(
+            f"SELECT {FOLDER_FIELDS} FROM workspace_folders WHERE workspace_id=? "
+            "ORDER BY parent_folder_id IS NOT NULL,ifnull(parent_folder_id,0),name COLLATE NOCASE,id",
+            (workspace_id,),
+        ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+def create_workspace_folder(
+    workspace_id: int, name: str, parent_folder_id: Optional[int] = None
+) -> dict:
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _workspace_or_404(conn, workspace_id)
+        _validate_parent_folder(conn, workspace_id, parent_folder_id)
+        try:
+            cursor = conn.execute(
+                "INSERT INTO workspace_folders(workspace_id,parent_folder_id,name) VALUES(?,?,?)",
+                (workspace_id, parent_folder_id, name),
+            )
+        except sqlite3.IntegrityError as exc:
+            if "unique constraint failed" in str(exc).lower():
+                raise HTTPException(status_code=409, detail="Ya existe una carpeta con ese nombre en esta ubicación.") from exc
+            raise HTTPException(status_code=400, detail="La carpeta no cumple las restricciones del Workspace.") from exc
+        return dict(conn.execute(
+            f"SELECT {FOLDER_FIELDS} FROM workspace_folders WHERE id=?", (cursor.lastrowid,)
+        ).fetchone())
+
+
+def get_workspace_folder(workspace_id: int, folder_id: int) -> dict:
+    with get_connection(readonly=True) as conn:
+        return dict(_folder_or_404(conn, workspace_id, folder_id))
+
+
+def rename_workspace_folder(workspace_id: int, folder_id: int, name: str) -> dict:
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _folder_or_404(conn, workspace_id, folder_id)
+        try:
+            conn.execute(
+                "UPDATE workspace_folders SET name=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') "
+                "WHERE workspace_id=? AND id=?",
+                (name, workspace_id, folder_id),
+            )
+        except sqlite3.IntegrityError as exc:
+            if "unique constraint failed" in str(exc).lower():
+                raise HTTPException(status_code=409, detail="Ya existe una carpeta con ese nombre en esta ubicación.") from exc
+            raise HTTPException(status_code=400, detail="La carpeta no cumple las restricciones del Workspace.") from exc
+        return dict(_folder_or_404(conn, workspace_id, folder_id))
+
+
+def move_workspace_folder(
+    workspace_id: int, folder_id: int, parent_folder_id: Optional[int]
+) -> dict:
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        folder = _folder_or_404(conn, workspace_id, folder_id)
+        _validate_parent_folder(conn, workspace_id, parent_folder_id)
+        if parent_folder_id == folder_id:
+            raise HTTPException(status_code=409, detail="Una carpeta no puede ser su propia carpeta padre.")
+        if parent_folder_id is not None:
+            contains_target = conn.execute(
+                """WITH RECURSIVE descendants(id) AS (
+                       SELECT id FROM workspace_folders WHERE workspace_id=? AND parent_folder_id=?
+                       UNION
+                       SELECT child.id FROM workspace_folders child
+                       JOIN descendants parent ON child.parent_folder_id=parent.id
+                       WHERE child.workspace_id=?
+                   )
+                   SELECT 1 FROM descendants WHERE id=? LIMIT 1""",
+                (workspace_id, folder_id, workspace_id, parent_folder_id),
+            ).fetchone()
+            if contains_target:
+                raise HTTPException(status_code=409, detail="No se puede mover una carpeta dentro de su descendencia.")
+        try:
+            conn.execute(
+                "UPDATE workspace_folders SET parent_folder_id=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') "
+                "WHERE workspace_id=? AND id=?",
+                (parent_folder_id, workspace_id, folder_id),
+            )
+        except sqlite3.IntegrityError as exc:
+            if "unique constraint failed" in str(exc).lower():
+                raise HTTPException(status_code=409, detail="Ya existe una carpeta con ese nombre en esta ubicación.") from exc
+            raise HTTPException(status_code=400, detail="La carpeta no cumple las restricciones del Workspace.") from exc
+        return dict(_folder_or_404(conn, workspace_id, folder_id))
+
+
+def delete_workspace_folder(workspace_id: int, folder_id: int) -> None:
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _folder_or_404(conn, workspace_id, folder_id)
+        has_files = conn.execute(
+            "SELECT 1 FROM workspace_files WHERE workspace_id=? AND folder_id=? LIMIT 1",
+            (workspace_id, folder_id),
+        ).fetchone()
+        has_children = conn.execute(
+            "SELECT 1 FROM workspace_folders WHERE workspace_id=? AND parent_folder_id=? LIMIT 1",
+            (workspace_id, folder_id),
+        ).fetchone()
+        if has_files or has_children:
+            raise HTTPException(status_code=409, detail="Solo se pueden eliminar carpetas vacías.")
+        conn.execute("DELETE FROM workspace_folders WHERE workspace_id=? AND id=?", (workspace_id, folder_id))
+
+
+def list_folder_files(workspace_id: int, folder_id: int) -> dict:
+    with get_connection(readonly=True) as conn:
+        _folder_or_404(conn, workspace_id, folder_id)
+        rows = conn.execute(
+            f"SELECT {FILE_SUMMARY_FIELDS} FROM workspace_files WHERE workspace_id=? AND folder_id=? "
+            "ORDER BY updated_at DESC,id DESC",
+            (workspace_id, folder_id),
+        ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+def move_workspace_file(
+    workspace_id: int, file_id: int, folder_id: Optional[int]
+) -> dict:
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _file_or_404(conn, workspace_id, file_id)
+        _validate_parent_folder(conn, workspace_id, folder_id)
+        conn.execute(
+            "UPDATE workspace_files SET folder_id=? WHERE workspace_id=? AND id=?",
+            (folder_id, workspace_id, file_id),
+        )
+        return dict(_file_or_404(conn, workspace_id, file_id))

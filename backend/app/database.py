@@ -122,6 +122,43 @@ def _migrate_v3(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT INTO schema_migrations(version) VALUES (3)")
 
 
+def _migrate_v4(conn: sqlite3.Connection) -> None:
+    """Add nested workspace folders and keep existing files at the root."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS workspace_folders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        parent_folder_id INTEGER,
+        name TEXT NOT NULL COLLATE NOCASE CHECK(length(trim(name)) BETWEEN 1 AND 255),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK(parent_folder_id IS NULL OR parent_folder_id <> id),
+        UNIQUE(workspace_id,id),
+        FOREIGN KEY(workspace_id,parent_folder_id)
+            REFERENCES workspace_folders(workspace_id,id) ON DELETE RESTRICT
+    )""")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_workspace_folders_parent ON workspace_folders(workspace_id,parent_folder_id,name)")
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS ux_workspace_folders_location_name
+        ON workspace_folders(workspace_id,ifnull(parent_folder_id,0),name COLLATE NOCASE)""")
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(workspace_files)")}
+    if "folder_id" not in columns:
+        conn.execute("ALTER TABLE workspace_files ADD COLUMN folder_id INTEGER REFERENCES workspace_folders(id) ON DELETE RESTRICT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_workspace_files_folder ON workspace_files(workspace_id,folder_id,updated_at DESC,id DESC)")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_workspace_file_folder_insert
+        BEFORE INSERT ON workspace_files
+        WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM workspace_folders WHERE id=NEW.folder_id AND workspace_id=NEW.workspace_id
+        )
+        BEGIN SELECT RAISE(ABORT,'workspace file folder belongs to another workspace'); END""")
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS trg_workspace_file_folder_update
+        BEFORE UPDATE OF workspace_id,folder_id ON workspace_files
+        WHEN NEW.folder_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM workspace_folders WHERE id=NEW.folder_id AND workspace_id=NEW.workspace_id
+        )
+        BEGIN SELECT RAISE(ABORT,'workspace file folder belongs to another workspace'); END""")
+    conn.execute("INSERT INTO schema_migrations(version) VALUES (4)")
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as conn:
@@ -157,6 +194,14 @@ def init_db() -> None:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 _migrate_v3(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        if 4 not in applied:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _migrate_v4(conn)
                 conn.commit()
             except Exception:
                 conn.rollback()
