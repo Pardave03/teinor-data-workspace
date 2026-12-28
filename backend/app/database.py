@@ -21,7 +21,7 @@ def get_connection(readonly: bool = False) -> Iterator[sqlite3.Connection]:
             raise FileNotFoundError(f"SQLite database does not exist: {DB_PATH}")
         conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, check_same_thread=False)
     else:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     try:
         conn.row_factory = sqlite3.Row
@@ -100,8 +100,30 @@ def _migrate_v2(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT INTO schema_migrations(version) VALUES (2)")
 
 
+def _migrate_v3(conn: sqlite3.Connection) -> None:
+    """Create persistent local workspaces and SQL files without touching datasets."""
+    conn.execute("""CREATE TABLE workspaces (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK(length(trim(name)) BETWEEN 1 AND 200),
+        description TEXT NOT NULL DEFAULT '' CHECK(length(description) <= 2000),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )""")
+    conn.execute("""CREATE TABLE workspace_files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        name TEXT NOT NULL COLLATE NOCASE CHECK(length(trim(name)) BETWEEN 1 AND 255),
+        content TEXT NOT NULL DEFAULT '' CHECK(length(content) <= 2000000),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE(workspace_id, name)
+    )""")
+    conn.execute("CREATE INDEX idx_workspace_files_updated ON workspace_files(workspace_id, updated_at DESC, id DESC)")
+    conn.execute("INSERT INTO schema_migrations(version) VALUES (3)")
+
+
 def init_db() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS datasets_catalog (
             id INTEGER PRIMARY KEY AUTOINCREMENT, schema_name TEXT NOT NULL,
@@ -127,6 +149,14 @@ def init_db() -> None:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 _migrate_v2(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        if 3 not in applied:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _migrate_v3(conn)
                 conn.commit()
             except Exception:
                 conn.rollback()

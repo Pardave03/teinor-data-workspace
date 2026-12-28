@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db
-from app.routers import dashboard, databases, health, query, upload, saved_queries
+from app.routers import dashboard, databases, health, query, upload, saved_queries, workspaces
 
 
 @asynccontextmanager
@@ -34,3 +34,4 @@ app.include_router(databases.catalog_router)
 app.include_router(query.router)
 app.include_router(dashboard.router)
 app.include_router(saved_queries.router)
+app.include_router(workspaces.router)
