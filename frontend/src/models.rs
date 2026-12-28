@@ -203,9 +203,69 @@ pub struct UploadHistoryItem {
     pub created_at: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceRecord {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceListResponse {
+    pub items: Vec<WorkspaceRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceFileSummary {
+    pub id: i64,
+    pub workspace_id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceFileListResponse {
+    pub items: Vec<WorkspaceFileSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceFileRecord {
+    pub id: i64,
+    pub workspace_id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceFileLink {
+    pub workspace_id: i64,
+    #[serde(default)]
+    pub workspace_name: String,
+    pub file_id: i64,
+    pub file_name: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavSection {
     Home,
+    Workspaces,
     Worksheets,
     Dashboards,
     Databases,
@@ -217,6 +277,7 @@ impl NavSection {
     pub fn meta(self) -> (&'static str, &'static str) {
         match self {
             NavSection::Home => ("Workspace", "Home"),
+            NavSection::Workspaces => ("Projects", "Workspaces"),
             NavSection::Worksheets => ("Projects", "Worksheets"),
             NavSection::Dashboards => ("Projects", "Dashboards"),
             NavSection::Databases => ("Data", "Databases"),
@@ -231,6 +292,8 @@ pub struct WorksheetTab {
     pub id: String,
     pub title: String,
     pub sql: String,
+    #[serde(default)]
+    pub workspace_link: Option<WorkspaceFileLink>,
 }
 
 pub fn json_cell_to_string(v: &Value) -> String {

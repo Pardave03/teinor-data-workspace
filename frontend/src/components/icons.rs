@@ -400,3 +400,37 @@ pub fn icon_edit(size: u32) -> Html {
     )
 }
 
+pub fn icon_folder(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        },
+    )
+}
+
+pub fn icon_save(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                <polyline points="17 21 17 13 7 13 7 21" />
+                <polyline points="7 3 7 8 15 8" />
+            </>
+        },
+    )
+}
+
+pub fn icon_clock(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+            </>
+        },
+    )
+}
+

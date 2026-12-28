@@ -3,7 +3,7 @@ use yew::prelude::*;
 
 use crate::api;
 use crate::components::icons::{
-    icon_alert, icon_arrow_right, icon_history, icon_plus, icon_table, icon_upload,
+    icon_alert, icon_arrow_right, icon_folder, icon_history, icon_plus, icon_table, icon_upload,
 };
 use crate::models::{
     format_int_commas, DashboardSummaryResponse, DatabaseTreeResponse, HealthResponse, NavSection,
@@ -118,6 +118,10 @@ pub fn home_page(props: &HomePageProps) -> Html {
                         </p>
                     </div>
                     <div class="row-wrap">
+                        <button class="btn" onclick={props.on_navigate.reform(|_| NavSection::Workspaces)}>
+                            { icon_folder(13) }
+                            <span>{ "Workspaces" }</span>
+                        </button>
                         <button class="btn" onclick={props.on_navigate.reform(|_| NavSection::Upload)}>
                             { icon_upload(13) }
                             <span>{ "Cargar CSV" }</span>

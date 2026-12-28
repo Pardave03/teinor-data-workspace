@@ -9,7 +9,8 @@ use crate::models::{
     CatalogEntry, ColumnInfo, CreateTableResponse, DashboardSummaryResponse, DatabaseTreeResponse,
     ErrorDetail, HealthResponse, QueryExecuteRequest, QueryExecuteResponse, QueryExplainResponse,
     QueryHistoryItem, QueryHistoryResponse, SavedQueryRecord, TableDetailResponse,
-    UploadCsvResponse, UploadHistoryItem,
+    UploadCsvResponse, UploadHistoryItem, WorkspaceFileListResponse, WorkspaceFileRecord,
+    WorkspaceFileSummary, WorkspaceListResponse, WorkspaceRecord,
 };
 
 const COMPILED_API_BASE: Option<&str> = option_env!("TEINOR_API_BASE");
@@ -240,6 +241,117 @@ pub async fn update_saved_query(
 
 pub async fn delete_saved_query(id: i64) -> Result<(), String> {
     delete_req(&format!("/saved-queries/{id}")).await
+}
+
+pub const WORKSPACES_404_PREFIX: &str = "WORKSPACES_UNDEPLOYED:";
+
+pub fn is_workspaces_undeployed_err(err: &str) -> bool {
+    err.starts_with(WORKSPACES_404_PREFIX)
+}
+
+pub fn format_api_error(err: &str) -> &str {
+    err.strip_prefix(WORKSPACES_404_PREFIX)
+        .map(str::trim)
+        .unwrap_or(err)
+}
+
+pub async fn get_workspaces() -> Result<Vec<WorkspaceRecord>, String> {
+    let base = api_base();
+    let url = format!("{base}/workspaces");
+    let resp = Request::get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
+    if resp.status() == 404 {
+        return Err(format!(
+            "{WORKSPACES_404_PREFIX} El backend en ({base}) respondió 404 para /workspaces. Falta desplegar el commit 3f29d86 (feat/database-completion) en Render."
+        ));
+    }
+    let parsed: WorkspaceListResponse = parse_json(resp).await?;
+    Ok(parsed.items)
+}
+
+pub async fn create_workspace(name: &str, description: &str) -> Result<WorkspaceRecord, String> {
+    post_json(
+        "/workspaces",
+        &json!({
+            "name": name,
+            "description": description
+        }),
+    )
+    .await
+}
+
+pub async fn get_workspace(workspace_id: i64) -> Result<WorkspaceRecord, String> {
+    get_json(&format!("/workspaces/{workspace_id}")).await
+}
+
+pub async fn get_workspace_files(workspace_id: i64) -> Result<Vec<WorkspaceFileSummary>, String> {
+    let parsed: WorkspaceFileListResponse =
+        get_json(&format!("/workspaces/{workspace_id}/files")).await?;
+    Ok(parsed.items)
+}
+
+pub async fn create_workspace_file(
+    workspace_id: i64,
+    name: &str,
+    content: &str,
+) -> Result<WorkspaceFileRecord, String> {
+    post_json(
+        &format!("/workspaces/{workspace_id}/files"),
+        &json!({
+            "name": name,
+            "content": content
+        }),
+    )
+    .await
+}
+
+pub async fn get_workspace_file(
+    workspace_id: i64,
+    file_id: i64,
+) -> Result<WorkspaceFileRecord, String> {
+    get_json(&format!("/workspaces/{workspace_id}/files/{file_id}")).await
+}
+
+pub async fn update_workspace_file(
+    workspace_id: i64,
+    file_id: i64,
+    name: &str,
+    content: &str,
+) -> Result<WorkspaceFileRecord, String> {
+    put_json(
+        &format!("/workspaces/{workspace_id}/files/{file_id}"),
+        &json!({
+            "name": name,
+            "content": content
+        }),
+    )
+    .await
+}
+
+pub async fn delete_workspace_file(workspace_id: i64, file_id: i64) -> Result<(), String> {
+    delete_req(&format!("/workspaces/{workspace_id}/files/{file_id}")).await
+}
+
+pub async fn duplicate_workspace_file(
+    workspace_id: i64,
+    file_id: i64,
+    name: Option<&str>,
+) -> Result<WorkspaceFileRecord, String> {
+    let trimmed = name.map(str::trim).filter(|s| !s.is_empty());
+    let path = format!("/workspaces/{workspace_id}/files/{file_id}/duplicate");
+    if let Some(custom_name) = trimmed {
+        post_json(&path, &json!({ "name": custom_name })).await
+    } else {
+        let base = api_base();
+        let url = format!("{base}{path}");
+        let resp = Request::post(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
+        parse_json(resp).await
+    }
 }
 
 pub async fn get_dashboard_summary(

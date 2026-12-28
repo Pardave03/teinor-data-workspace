@@ -2,7 +2,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::icons::{
-    icon_chevron_right, icon_close, icon_plus, icon_refresh, icon_worksheet,
+    icon_chevron_right, icon_close, icon_folder, icon_plus, icon_refresh, icon_worksheet,
 };
 use crate::models::{NavSection, WorksheetTab};
 
@@ -100,6 +100,13 @@ pub fn topbar(props: &TopbarProps) -> Html {
                                     })
                                 };
 
+                                let linked_title = tab.workspace_link.as_ref().map(|l| {
+                                    format!(
+                                        "Workspace: {} / {} (Creado: {} · Modificado: {})",
+                                        l.workspace_name, l.file_name, l.created_at, l.updated_at
+                                    )
+                                });
+
                                 html! {
                                     <div
                                         class={cls}
@@ -107,9 +114,11 @@ pub fn topbar(props: &TopbarProps) -> Html {
                                         aria-selected={active.to_string()}
                                         onclick={select_cb}
                                         ondblclick={start_rename}
-                                        title="Doble click para renombrar"
+                                        title={linked_title.unwrap_or_else(|| "Doble click para renombrar".to_string())}
                                     >
-                                        <span class="ws-tab-icon">{ icon_worksheet(13) }</span>
+                                        <span class="ws-tab-icon">
+                                            { if tab.workspace_link.is_some() { icon_folder(13) } else { icon_worksheet(13) } }
+                                        </span>
                                         { if is_editing {
                                             html! {
                                                 <input

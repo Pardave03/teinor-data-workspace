@@ -8,13 +8,15 @@ use crate::charts::{ChartKind, SvgChart};
 use crate::components::data_grid::DataGrid;
 use crate::components::icons::{
     icon_alert, icon_bookmark, icon_chart_bar, icon_chart_line, icon_chevron_down,
-    icon_chevron_right, icon_close, icon_copy, icon_database, icon_edit, icon_layers,
-    icon_panel_left, icon_play, icon_refresh, icon_search, icon_table, icon_trash,
+    icon_chevron_right, icon_close, icon_copy, icon_database, icon_edit, icon_folder, icon_layers,
+    icon_panel_left, icon_play, icon_plus, icon_refresh, icon_save, icon_search, icon_table,
+    icon_trash, icon_worksheet,
 };
 use crate::models::{
     copy_text_to_clipboard, format_int_commas, is_json_null, json_as_f64, json_cell_to_string,
     DatabaseTreeResponse, LabelValueItem, QueryExecuteResponse, QueryExplainResponse,
-    SavedQueryRecord, TableDetailResponse, WorksheetTab,
+    SavedQueryRecord, TableDetailResponse, WorkspaceFileLink, WorkspaceFileRecord,
+    WorkspaceFileSummary, WorkspaceRecord, WorksheetTab,
 };
 
 #[derive(Properties, PartialEq)]
@@ -23,6 +25,9 @@ pub struct SqlEditorProps {
     pub db_tree: Option<DatabaseTreeResponse>,
     pub on_change_sql: Callback<String>,
     pub on_open_table: Callback<(String, String)>,
+    pub on_open_workspace_file: Callback<(WorkspaceRecord, WorkspaceFileRecord)>,
+    pub on_link_worksheet_to_file: Callback<(String, WorkspaceFileLink)>,
+    pub on_navigate_workspaces: Callback<()>,
     pub on_refresh_db: Callback<()>,
     pub on_notify: Callback<String>,
 }
@@ -30,7 +35,7 @@ pub struct SqlEditorProps {
 #[function_component(SqlEditorPage)]
 pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
     let browser_open = use_state(|| true);
-    let browser_tab = use_state(|| "objects"); // "objects" | "saved"
+    let browser_tab = use_state(|| "objects"); // "objects" | "workspaces" | "saved"
     let tree_filter = use_state(String::new);
     let open_schemas = use_state(|| {
         let mut s = BTreeSet::new();
@@ -47,6 +52,31 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
     let saved_tick = use_state(|| 0u32);
     let saved_loading = use_state(|| false);
     let saved_err = use_state(|| None::<String>);
+
+    // Workspaces browser & file save/update state (backed by /api/workspaces)
+    let ws_list = use_state(Vec::<WorkspaceRecord>::new);
+    let ws_tick = use_state(|| 0u32);
+    let ws_loading = use_state(|| false);
+    let ws_err = use_state(|| None::<String>);
+    let selected_ws_id = use_state(|| {
+        props
+            .worksheet
+            .workspace_link
+            .as_ref()
+            .map(|l| l.workspace_id)
+    });
+    let ws_files = use_state(Vec::<WorkspaceFileSummary>::new);
+    let ws_files_tick = use_state(|| 0u32);
+    let ws_files_loading = use_state(|| false);
+    let ws_files_err = use_state(|| None::<String>);
+    let saving_ws_file = use_state(|| false);
+
+    // Save-to-Workspace modal (for unlinked worksheets)
+    let ws_save_modal_open = use_state(|| false);
+    let ws_save_target_id = use_state(|| None::<i64>);
+    let ws_save_new_ws_name = use_state(|| "My Workspace".to_string());
+    let ws_save_filename = use_state(String::new);
+    let ws_save_err = use_state(|| None::<String>);
 
     // Save/Edit query modal state
     let save_modal_open = use_state(|| false);
@@ -84,6 +114,67 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                 }
                 saved_loading.set(false);
             });
+            || ()
+        });
+    }
+
+    {
+        let tick = *ws_tick;
+        let ws_list = ws_list.clone();
+        let ws_loading = ws_loading.clone();
+        let ws_err = ws_err.clone();
+        let selected_ws_id = selected_ws_id.clone();
+        let ws_save_target_id = ws_save_target_id.clone();
+        use_effect_with(tick, move |_| {
+            spawn_local(async move {
+                ws_loading.set(true);
+                ws_err.set(None);
+                match api::get_workspaces().await {
+                    Ok(list) => {
+                        let keep = (*selected_ws_id)
+                            .filter(|id| list.iter().any(|w| w.id == *id));
+                        if keep.is_none() {
+                            selected_ws_id.set(list.first().map(|w| w.id));
+                        }
+                        if ws_save_target_id.is_none() {
+                            ws_save_target_id.set(list.first().map(|w| w.id));
+                        }
+                        ws_list.set(list);
+                    }
+                    Err(e) => {
+                        ws_err.set(Some(e));
+                        ws_list.set(Vec::new());
+                    }
+                }
+                ws_loading.set(false);
+            });
+            || ()
+        });
+    }
+
+    {
+        let sel_id = *selected_ws_id;
+        let tick = *ws_files_tick;
+        let ws_files = ws_files.clone();
+        let ws_files_loading = ws_files_loading.clone();
+        let ws_files_err = ws_files_err.clone();
+        use_effect_with((sel_id, tick), move |(id_opt, _)| {
+            if let Some(ws_id) = *id_opt {
+                spawn_local(async move {
+                    ws_files_loading.set(true);
+                    ws_files_err.set(None);
+                    match api::get_workspace_files(ws_id).await {
+                        Ok(list) => ws_files.set(list),
+                        Err(e) => {
+                            ws_files_err.set(Some(e));
+                            ws_files.set(Vec::new());
+                        }
+                    }
+                    ws_files_loading.set(false);
+                });
+            } else {
+                ws_files.set(Vec::new());
+            }
             || ()
         });
     }
@@ -265,12 +356,169 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         })
     };
 
+    let trigger_save_workspace_file = {
+        let worksheet = props.worksheet.clone();
+        let saving_ws_file = saving_ws_file.clone();
+        let ws_files_tick = ws_files_tick.clone();
+        let ws_save_modal_open = ws_save_modal_open.clone();
+        let ws_save_filename = ws_save_filename.clone();
+        let ws_save_target_id = ws_save_target_id.clone();
+        let ws_save_err = ws_save_err.clone();
+        let selected_ws_id = *selected_ws_id;
+        let on_link = props.on_link_worksheet_to_file.clone();
+        let on_notify = props.on_notify.clone();
+        Callback::from(move |_| {
+            if let Some(link) = worksheet.workspace_link.clone() {
+                let ws_tab_id = worksheet.id.clone();
+                let next_sql = worksheet.sql.clone();
+                let saving_ws_file = saving_ws_file.clone();
+                let ws_files_tick = ws_files_tick.clone();
+                let on_link = on_link.clone();
+                let on_notify = on_notify.clone();
+                spawn_local(async move {
+                    saving_ws_file.set(true);
+                    match api::update_workspace_file(
+                        link.workspace_id,
+                        link.file_id,
+                        &link.file_name,
+                        &next_sql,
+                    )
+                    .await
+                    {
+                        Ok(updated) => {
+                            let new_link = WorkspaceFileLink {
+                                workspace_id: updated.workspace_id,
+                                workspace_name: link.workspace_name.clone(),
+                                file_id: updated.id,
+                                file_name: updated.name.clone(),
+                                created_at: updated.created_at.clone(),
+                                updated_at: updated.updated_at.clone(),
+                            };
+                            on_link.emit((ws_tab_id, new_link));
+                            ws_files_tick.set(ws_files_tick.wrapping_add(1));
+                            on_notify.emit(format!(
+                                "Archivo '{}' guardado en Workspace.",
+                                updated.name
+                            ));
+                        }
+                        Err(err) => {
+                            on_notify.emit(format!("Error al guardar en Workspace: {err}"));
+                        }
+                    }
+                    saving_ws_file.set(false);
+                });
+            } else {
+                let suggested = if worksheet.title.to_lowercase().ends_with(".sql") {
+                    worksheet.title.clone()
+                } else {
+                    let clean = worksheet
+                        .title
+                        .trim()
+                        .to_lowercase()
+                        .replace(' ', "_");
+                    format!("{clean}.sql")
+                };
+                ws_save_filename.set(suggested);
+                if ws_save_target_id.is_none() {
+                    ws_save_target_id.set(selected_ws_id);
+                }
+                ws_save_err.set(None);
+                ws_save_modal_open.set(true);
+            }
+        })
+    };
+
+    let on_ws_save_submit = {
+        let worksheet = props.worksheet.clone();
+        let ws_list = ws_list.clone();
+        let ws_save_target_id = ws_save_target_id.clone();
+        let ws_save_new_ws_name = ws_save_new_ws_name.clone();
+        let ws_save_filename = ws_save_filename.clone();
+        let ws_save_err = ws_save_err.clone();
+        let ws_save_modal_open = ws_save_modal_open.clone();
+        let saving_ws_file = saving_ws_file.clone();
+        let ws_tick = ws_tick.clone();
+        let ws_files_tick = ws_files_tick.clone();
+        let selected_ws_id = selected_ws_id.clone();
+        let on_link = props.on_link_worksheet_to_file.clone();
+        let on_notify = props.on_notify.clone();
+        Callback::from(move |e: SubmitEvent| {
+            e.prevent_default();
+            let raw_name = ws_save_filename.trim().to_string();
+            if raw_name.is_empty() {
+                ws_save_err.set(Some("Indica un nombre de archivo (ej. analisis.sql).".to_string()));
+                return;
+            }
+            let file_name = if raw_name.to_lowercase().ends_with(".sql") {
+                raw_name
+            } else {
+                format!("{raw_name}.sql")
+            };
+            let existing_ws = (*ws_save_target_id)
+                .and_then(|id| ws_list.iter().find(|w| w.id == id).cloned());
+            let new_ws_name = ws_save_new_ws_name.trim().to_string();
+            if existing_ws.is_none() && new_ws_name.is_empty() {
+                ws_save_err.set(Some("Selecciona o crea un Workspace primero.".to_string()));
+                return;
+            }
+
+            let tab_id = worksheet.id.clone();
+            let sql_text = worksheet.sql.clone();
+            let ws_save_err = ws_save_err.clone();
+            let ws_save_modal_open = ws_save_modal_open.clone();
+            let saving_ws_file = saving_ws_file.clone();
+            let ws_tick = ws_tick.clone();
+            let ws_files_tick = ws_files_tick.clone();
+            let selected_ws_id = selected_ws_id.clone();
+            let on_link = on_link.clone();
+            let on_notify = on_notify.clone();
+            spawn_local(async move {
+                saving_ws_file.set(true);
+                ws_save_err.set(None);
+                let target_ws = match existing_ws {
+                    Some(ws) => Ok(ws),
+                    None => api::create_workspace(&new_ws_name, "").await,
+                };
+                match target_ws {
+                    Ok(ws) => match api::create_workspace_file(ws.id, &file_name, &sql_text).await {
+                        Ok(created) => {
+                            let link = WorkspaceFileLink {
+                                workspace_id: ws.id,
+                                workspace_name: ws.name.clone(),
+                                file_id: created.id,
+                                file_name: created.name.clone(),
+                                created_at: created.created_at.clone(),
+                                updated_at: created.updated_at.clone(),
+                            };
+                            on_link.emit((tab_id, link));
+                            selected_ws_id.set(Some(ws.id));
+                            ws_tick.set(ws_tick.wrapping_add(1));
+                            ws_files_tick.set(ws_files_tick.wrapping_add(1));
+                            ws_save_modal_open.set(false);
+                            on_notify.emit(format!(
+                                "Guardado como '{}' en Workspace '{}'.",
+                                created.name, ws.name
+                            ));
+                        }
+                        Err(err) => ws_save_err.set(Some(err)),
+                    },
+                    Err(err) => ws_save_err.set(Some(err)),
+                }
+                saving_ws_file.set(false);
+            });
+        })
+    };
+
     let on_keydown = {
         let trigger_run = trigger_run.clone();
+        let trigger_save = trigger_save_workspace_file.clone();
         Callback::from(move |e: KeyboardEvent| {
             if (e.ctrl_key() || e.meta_key()) && e.key() == "Enter" {
                 e.prevent_default();
                 trigger_run.emit(());
+            } else if (e.ctrl_key() || e.meta_key()) && e.key().eq_ignore_ascii_case("s") {
+                e.prevent_default();
+                trigger_save.emit(());
             }
         })
     };
@@ -345,6 +593,19 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         })
         .collect();
 
+    let filtered_ws_files: Vec<&WorkspaceFileSummary> = ws_files
+        .iter()
+        .filter(|f| filter_term.is_empty() || f.name.to_lowercase().contains(&filter_term))
+        .collect();
+
+    let active_ws_record: Option<WorkspaceRecord> = (*selected_ws_id)
+        .and_then(|id| ws_list.iter().find(|w| w.id == id).cloned());
+
+    let ws_is_undeployed = (*ws_err)
+        .as_deref()
+        .map(api::is_workspaces_undeployed_err)
+        .unwrap_or(false);
+
     html! {
         <div class="sql-ide">
             { if *browser_open {
@@ -354,7 +615,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                             <div class="segmented" style="height: 26px;">
                                 <button
                                     class={if *browser_tab == "objects" { "seg-btn active" } else { "seg-btn" }}
-                                    style="height: 20px; padding: 0 7px; font-size: 11px;"
+                                    style="height: 20px; padding: 0 6px; font-size: 10.5px;"
                                     onclick={{
                                         let bt = browser_tab.clone();
                                         Callback::from(move |_| bt.set("objects"))
@@ -363,14 +624,24 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                     { "Objetos" }
                                 </button>
                                 <button
+                                    class={if *browser_tab == "workspaces" { "seg-btn active" } else { "seg-btn" }}
+                                    style="height: 20px; padding: 0 6px; font-size: 10.5px;"
+                                    onclick={{
+                                        let bt = browser_tab.clone();
+                                        Callback::from(move |_| bt.set("workspaces"))
+                                    }}
+                                >
+                                    { "Workspaces" }
+                                </button>
+                                <button
                                     class={if *browser_tab == "saved" { "seg-btn active" } else { "seg-btn" }}
-                                    style="height: 20px; padding: 0 7px; font-size: 11px;"
+                                    style="height: 20px; padding: 0 6px; font-size: 10.5px;"
                                     onclick={{
                                         let bt = browser_tab.clone();
                                         Callback::from(move |_| bt.set("saved"))
                                     }}
                                 >
-                                    { format!("Guardadas ({})", saved_queries.len()) }
+                                    { format!("Fav ({})", saved_queries.len()) }
                                 </button>
                             </div>
                             <div class="row" style="gap: 2px;">
@@ -380,9 +651,13 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                     onclick={{
                                         let on_refresh_db = props.on_refresh_db.clone();
                                         let saved_tick = saved_tick.clone();
+                                        let ws_tick = ws_tick.clone();
+                                        let ws_files_tick = ws_files_tick.clone();
                                         Callback::from(move |_| {
                                             on_refresh_db.emit(());
                                             saved_tick.set(*saved_tick + 1);
+                                            ws_tick.set(ws_tick.wrapping_add(1));
+                                            ws_files_tick.set(ws_files_tick.wrapping_add(1));
                                         })
                                     }}
                                 >
@@ -407,7 +682,11 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                 <input
                                     class="input input-sm"
                                     type="text"
-                                    placeholder={if *browser_tab == "objects" { "Filtrar tablas…" } else { "Buscar guardadas…" }}
+                                    placeholder={match *browser_tab {
+                                        "workspaces" => "Filtrar archivos .sql…",
+                                        "saved" => "Buscar guardadas…",
+                                        _ => "Filtrar tablas…",
+                                    }}
                                     value={(*tree_filter).clone()}
                                     oninput={{
                                         let tree_filter = tree_filter.clone();
@@ -421,7 +700,175 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                             </div>
                         </div>
 
-                        { if *browser_tab == "saved" {
+                        { if *browser_tab == "workspaces" {
+                            html! {
+                                <div class="tree-scroll" style="padding: 8px;">
+                                    { if let Some(err) = (*ws_err).as_ref() {
+                                        html! {
+                                            <div class={if ws_is_undeployed { "alert alert-warn" } else { "alert alert-err" }} style="font-size: 11px; flex-direction: column; gap: 6px;">
+                                                <div style="font-weight: 600;">
+                                                    { if ws_is_undeployed {
+                                                        "Workspaces pendiente en Render"
+                                                    } else {
+                                                        "Error al cargar Workspaces"
+                                                    } }
+                                                </div>
+                                                <div>{ api::format_api_error(err) }</div>
+                                                <button
+                                                    class="btn btn-sm"
+                                                    onclick={{
+                                                        let ws_tick = ws_tick.clone();
+                                                        Callback::from(move |_| ws_tick.set(ws_tick.wrapping_add(1)))
+                                                    }}
+                                                >
+                                                    { icon_refresh(11) }
+                                                    <span>{ "Reintentar" }</span>
+                                                </button>
+                                            </div>
+                                        }
+                                    } else if *ws_loading && ws_list.is_empty() {
+                                        html! { <div class="muted" style="padding: 8px; font-size: 11.5px;">{ "Cargando Workspaces…" }</div> }
+                                    } else if ws_list.is_empty() {
+                                        html! {
+                                            <div class="empty-state" style="padding: 20px 10px;">
+                                                { icon_folder(18) }
+                                                <div class="empty-state-title" style="font-size: 12px;">{ "Sin Workspaces aún" }</div>
+                                                <div class="empty-state-desc" style="font-size: 11px;">
+                                                    { "Crea uno en la vista Workspaces o guarda esta pestaña con Guardar .sql." }
+                                                </div>
+                                                <button
+                                                    class="btn btn-sm btn-primary"
+                                                    onclick={props.on_navigate_workspaces.reform(|_| ())}
+                                                >
+                                                    { icon_plus(11) }
+                                                    <span>{ "Ir a Workspaces" }</span>
+                                                </button>
+                                            </div>
+                                        }
+                                    } else {
+                                        html! {
+                                            <div class="stack" style="gap: 8px;">
+                                                <div class="row" style="gap: 4px;">
+                                                    <select
+                                                        class="select select-sm"
+                                                        style="flex: 1; min-width: 0;"
+                                                        value={selected_ws_id.map(|id| id.to_string()).unwrap_or_default()}
+                                                        onchange={{
+                                                            let selected_ws_id = selected_ws_id.clone();
+                                                            Callback::from(move |e: Event| {
+                                                                if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
+                                                                    if let Ok(id) = el.value().parse::<i64>() {
+                                                                        selected_ws_id.set(Some(id));
+                                                                    }
+                                                                }
+                                                            })
+                                                        }}
+                                                    >
+                                                        { for ws_list.iter().map(|w| {
+                                                            html! { <option value={w.id.to_string()}>{ &w.name }</option> }
+                                                        }) }
+                                                    </select>
+                                                    <button
+                                                        class="icon-btn icon-btn-sm"
+                                                        title="Administrar Workspaces"
+                                                        onclick={props.on_navigate_workspaces.reform(|_| ())}
+                                                    >
+                                                        { icon_folder(13) }
+                                                    </button>
+                                                </div>
+
+                                                { if let Some(ferr) = (*ws_files_err).as_ref() {
+                                                    html! { <div class="alert alert-err" style="font-size: 11px;">{ ferr }</div> }
+                                                } else if *ws_files_loading && ws_files.is_empty() {
+                                                    html! { <div class="muted" style="font-size: 11.5px;">{ "Cargando archivos…" }</div> }
+                                                } else if filtered_ws_files.is_empty() {
+                                                    html! {
+                                                        <div class="empty-state" style="padding: 18px 8px;">
+                                                            { icon_worksheet(16) }
+                                                            <div class="empty-state-title" style="font-size: 11.5px;">{ "Sin archivos SQL" }</div>
+                                                            <div class="empty-state-desc" style="font-size: 10.5px;">
+                                                                { "Usa Guardar .sql en la barra superior para guardar tu consulta en este Workspace." }
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                } else {
+                                                    html! {
+                                                        <div class="stack" style="gap: 2px;">
+                                                            { for filtered_ws_files.into_iter().map(|f| {
+                                                                let is_open_tab = props
+                                                                    .worksheet
+                                                                    .workspace_link
+                                                                    .as_ref()
+                                                                    .map(|l| l.workspace_id == f.workspace_id && l.file_id == f.id)
+                                                                    .unwrap_or(false);
+                                                                let wsid = f.workspace_id;
+                                                                let fid = f.id;
+                                                                let ws_opt = active_ws_record.clone();
+                                                                let on_open = props.on_open_workspace_file.clone();
+                                                                let on_notify = props.on_notify.clone();
+
+                                                                let open_cb = Callback::from(move |_| {
+                                                                    let Some(ws_rec) = ws_opt.clone() else {
+                                                                        return;
+                                                                    };
+                                                                    let on_open = on_open.clone();
+                                                                    let on_notify = on_notify.clone();
+                                                                    spawn_local(async move {
+                                                                        match api::get_workspace_file(wsid, fid).await {
+                                                                            Ok(full) => on_open.emit((ws_rec, full)),
+                                                                            Err(err) => on_notify.emit(format!("Error al abrir archivo: {err}")),
+                                                                        }
+                                                                    });
+                                                                });
+
+                                                                let dup_cb = {
+                                                                    let ws_files_tick = ws_files_tick.clone();
+                                                                    let on_notify = props.on_notify.clone();
+                                                                    Callback::from(move |e: MouseEvent| {
+                                                                        e.stop_propagation();
+                                                                        let ws_files_tick = ws_files_tick.clone();
+                                                                        let on_notify = on_notify.clone();
+                                                                        spawn_local(async move {
+                                                                            match api::duplicate_workspace_file(wsid, fid, None).await {
+                                                                                Ok(copy) => {
+                                                                                    ws_files_tick.set(ws_files_tick.wrapping_add(1));
+                                                                                    on_notify.emit(format!("Copia '{}' creada.", copy.name));
+                                                                                }
+                                                                                Err(err) => on_notify.emit(format!("Error al duplicar: {err}")),
+                                                                            }
+                                                                        });
+                                                                    })
+                                                                };
+
+                                                                html! {
+                                                                    <div
+                                                                        class={if is_open_tab { "tree-row active" } else { "tree-row" }}
+                                                                        onclick={open_cb}
+                                                                        title={format!("Creado: {} · Modificado: {}", f.created_at, f.updated_at)}
+                                                                    >
+                                                                        <span style="color: var(--brand); display: flex;">{ icon_worksheet(12) }</span>
+                                                                        <span class="mono truncate" style="font-size: 11.5px; flex: 1;">{ &f.name }</span>
+                                                                        <span class="tree-row-actions">
+                                                                            <button
+                                                                                class="icon-btn icon-btn-sm"
+                                                                                title="Duplicar archivo"
+                                                                                onclick={dup_cb}
+                                                                            >
+                                                                                { icon_copy(11) }
+                                                                            </button>
+                                                                        </span>
+                                                                    </div>
+                                                                }
+                                                            }) }
+                                                        </div>
+                                                    }
+                                                } }
+                                            </div>
+                                        }
+                                    } }
+                                </div>
+                            }
+                        } else if *browser_tab == "saved" {
                             html! {
                                 <div class="tree-scroll" style="padding: 0;">
                                     { if let Some(err) = (*saved_err).as_ref() {
@@ -737,6 +1184,18 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                         <span class="badge badge-brand" style="font-size: 10.5px;">
                             { "Solo lectura · SELECT / WITH" }
                         </span>
+                        { if let Some(link) = props.worksheet.workspace_link.as_ref() {
+                            html! {
+                                <span
+                                    class="badge badge-ok truncate"
+                                    style="font-size: 10.5px; max-width: 240px;"
+                                    title={format!("Creado: {} · Modificado: {}", link.created_at, link.updated_at)}
+                                >
+                                    { icon_folder(11) }
+                                    <span class="truncate">{ format!("{} / {}", link.workspace_name, link.file_name) }</span>
+                                </span>
+                            }
+                        } else { html! {} } }
                     </div>
 
                     <div class="row" style="gap: 6px; flex-shrink: 0;">
@@ -763,11 +1222,33 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
 
                         <button
                             class="btn btn-sm"
+                            disabled={*saving_ws_file}
+                            onclick={trigger_save_workspace_file.reform(|_| ())}
+                            title={if props.worksheet.workspace_link.is_some() {
+                                "Guardar cambios en el archivo SQL del Workspace (Ctrl+S)"
+                            } else {
+                                "Guardar esta consulta como archivo .sql en un Workspace (Ctrl+S)"
+                            }}
+                        >
+                            { icon_save(12) }
+                            <span>
+                                { if *saving_ws_file {
+                                    "Guardando…"
+                                } else if props.worksheet.workspace_link.is_some() {
+                                    "Guardar .sql"
+                                } else {
+                                    "Guardar en Workspace"
+                                } }
+                            </span>
+                        </button>
+
+                        <button
+                            class="btn btn-sm"
                             onclick={open_save_new}
-                            title="Guardar consulta en SQLite"
+                            title="Guardar en Consultas Favoritas (/api/saved-queries)"
                         >
                             { icon_bookmark(12) }
-                            <span>{ "Guardar" }</span>
+                            <span>{ "Favorita" }</span>
                         </button>
 
                         <button
@@ -1183,6 +1664,132 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                 </button>
                                 <button type="submit" class="btn btn-primary" disabled={*saving_query}>
                                     { if *saving_query { "Guardando…" } else if is_edit { "Actualizar" } else { "Guardar" } }
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                }
+            } else { html! {} } }
+
+            { if *ws_save_modal_open {
+                html! {
+                    <div
+                        class="modal-backdrop"
+                        onclick={{
+                            let open = ws_save_modal_open.clone();
+                            Callback::from(move |_| open.set(false))
+                        }}
+                    >
+                        <form
+                            class="modal-card"
+                            onsubmit={on_ws_save_submit}
+                            onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                        >
+                            <div class="row-between">
+                                <span class="card-title" style="font-size: 14px;">
+                                    { icon_folder(15) }
+                                    <span>{ "Guardar como archivo SQL en Workspace" }</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    class="icon-btn"
+                                    onclick={{
+                                        let open = ws_save_modal_open.clone();
+                                        Callback::from(move |_| open.set(false))
+                                    }}
+                                >
+                                    { icon_close(14) }
+                                </button>
+                            </div>
+
+                            { if let Some(err) = (*ws_save_err).as_ref() {
+                                html! {
+                                    <div class="alert alert-err">
+                                        { icon_alert(14) }
+                                        <span>{ err }</span>
+                                    </div>
+                                }
+                            } else { html! {} } }
+
+                            { if ws_list.is_empty() {
+                                html! {
+                                    <div>
+                                        <label class="field-label">{ "Nombre del nuevo Workspace" }</label>
+                                        <input
+                                            class="input input-full"
+                                            type="text"
+                                            required=true
+                                            placeholder="My Workspace"
+                                            value={(*ws_save_new_ws_name).clone()}
+                                            oninput={{
+                                                let s = ws_save_new_ws_name.clone();
+                                                Callback::from(move |e: InputEvent| {
+                                                    if let Some(el) = e.target_dyn_into::<HtmlInputElement>() {
+                                                        s.set(el.value());
+                                                    }
+                                                })
+                                            }}
+                                        />
+                                    </div>
+                                }
+                            } else {
+                                html! {
+                                    <div>
+                                        <label class="field-label">{ "Workspace destino" }</label>
+                                        <select
+                                            class="select input-full"
+                                            value={ws_save_target_id.map(|id| id.to_string()).unwrap_or_default()}
+                                            onchange={{
+                                                let target = ws_save_target_id.clone();
+                                                Callback::from(move |e: Event| {
+                                                    if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
+                                                        if let Ok(id) = el.value().parse::<i64>() {
+                                                            target.set(Some(id));
+                                                        }
+                                                    }
+                                                })
+                                            }}
+                                        >
+                                            { for ws_list.iter().map(|w| {
+                                                html! { <option value={w.id.to_string()}>{ &w.name }</option> }
+                                            }) }
+                                        </select>
+                                    </div>
+                                }
+                            } }
+
+                            <div>
+                                <label class="field-label">{ "Nombre del archivo (.sql)" }</label>
+                                <input
+                                    class="input input-full mono"
+                                    type="text"
+                                    required=true
+                                    placeholder="Ej. analisis_ventas.sql"
+                                    value={(*ws_save_filename).clone()}
+                                    oninput={{
+                                        let s = ws_save_filename.clone();
+                                        Callback::from(move |e: InputEvent| {
+                                            if let Some(el) = e.target_dyn_into::<HtmlInputElement>() {
+                                                s.set(el.value());
+                                            }
+                                        })
+                                    }}
+                                />
+                            </div>
+
+                            <div class="row" style="justify-content: flex-end; gap: 8px;">
+                                <button
+                                    type="button"
+                                    class="btn"
+                                    onclick={{
+                                        let open = ws_save_modal_open.clone();
+                                        Callback::from(move |_| open.set(false))
+                                    }}
+                                >
+                                    { "Cancelar" }
+                                </button>
+                                <button type="submit" class="btn btn-primary" disabled={*saving_ws_file}>
+                                    { if *saving_ws_file { "Guardando…" } else { "Guardar archivo .sql" } }
                                 </button>
                             </div>
                         </form>

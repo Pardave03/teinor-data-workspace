@@ -1,8 +1,8 @@
 use yew::prelude::*;
 
 use crate::components::icons::{
-    icon_dashboard, icon_database, icon_history, icon_home, icon_moon, icon_panel_left, icon_plus,
-    icon_sun, icon_upload, icon_worksheet, teinor_logo,
+    icon_dashboard, icon_database, icon_folder, icon_history, icon_home, icon_moon,
+    icon_panel_left, icon_plus, icon_sun, icon_upload, icon_worksheet, teinor_logo,
 };
 use crate::models::{DatabaseTreeResponse, HealthResponse, NavSection};
 
@@ -50,8 +50,9 @@ pub fn sidebar(props: &SidebarProps) -> Html {
     };
 
     if props.collapsed {
-        let items: [(NavSection, &str, Html); 6] = [
+        let items: [(NavSection, &str, Html); 7] = [
             (NavSection::Home, "Home", icon_home(17)),
+            (NavSection::Workspaces, "Workspaces", icon_folder(17)),
             (NavSection::Worksheets, "Worksheets", icon_worksheet(17)),
             (NavSection::Dashboards, "Dashboards", icon_dashboard(17)),
             (NavSection::Databases, "Databases", icon_database(17)),
@@ -199,6 +200,20 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                         let cb = props.on_navigate.clone();
                                         Callback::from(move |_| {
                                             create_open.set(false);
+                                            cb.emit(NavSection::Workspaces);
+                                        })
+                                    }}
+                                >
+                                    { icon_folder(15) }
+                                    <span>{ "Workspaces / Archivos SQL" }</span>
+                                </button>
+                                <button
+                                    class="popover-item"
+                                    onclick={{
+                                        let create_open = create_open.clone();
+                                        let cb = props.on_navigate.clone();
+                                        Callback::from(move |_| {
+                                            create_open.set(false);
                                             cb.emit(NavSection::Upload);
                                         })
                                     }}
@@ -219,6 +234,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
 
                 <div class="nav-section">
                     <div class="nav-section-label">{ "Projects" }</div>
+                    { nav_btn(NavSection::Workspaces, "Workspaces", icon_folder(15), None) }
                     { nav_btn(NavSection::Worksheets, "Worksheets", icon_worksheet(15), None) }
                     { nav_btn(NavSection::Dashboards, "Dashboards", icon_dashboard(15), None) }
                 </div>

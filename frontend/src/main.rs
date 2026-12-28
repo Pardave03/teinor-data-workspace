@@ -11,13 +11,17 @@ use yew::prelude::*;
 use crate::components::icons::icon_check;
 use crate::components::sidebar::Sidebar;
 use crate::components::topbar::Topbar;
-use crate::models::{DatabaseTreeResponse, HealthResponse, NavSection, WorksheetTab};
+use crate::models::{
+    DatabaseTreeResponse, HealthResponse, NavSection, WorkspaceFileLink, WorkspaceFileRecord,
+    WorkspaceRecord, WorksheetTab,
+};
 use crate::pages::dashboards::DashboardsPage;
 use crate::pages::databases::DatabasesPage;
 use crate::pages::history::HistoryPage;
 use crate::pages::home::HomePage;
 use crate::pages::sql_editor::SqlEditorPage;
 use crate::pages::upload::UploadPage;
+use crate::pages::workspaces::WorkspacesPage;
 
 const KEY_DARK_MODE: &str = "teinor_dark_mode";
 const KEY_WORKSHEETS: &str = "teinor_worksheets";
@@ -29,6 +33,7 @@ fn default_worksheet(num: u32) -> WorksheetTab {
         id: format!("ws-{}-{num}", js_sys::Date::now() as u64),
         title: format!("Worksheet {num}"),
         sql: DEFAULT_SQL.to_string(),
+        workspace_link: None,
     }
 }
 
@@ -149,10 +154,90 @@ fn app() -> Html {
                 id: id.clone(),
                 title: tab_title,
                 sql,
+                workspace_link: None,
             });
             worksheets.set(next);
             active_worksheet_id.set(id);
             active_nav.set(NavSection::Worksheets);
+        })
+    };
+
+    let open_workspace_file = {
+        let worksheets = worksheets.clone();
+        let active_worksheet_id = active_worksheet_id.clone();
+        let ws_counter = ws_counter.clone();
+        let active_nav = active_nav.clone();
+        Callback::from(move |(ws, file): (WorkspaceRecord, WorkspaceFileRecord)| {
+            let link = WorkspaceFileLink {
+                workspace_id: ws.id,
+                workspace_name: ws.name.clone(),
+                file_id: file.id,
+                file_name: file.name.clone(),
+                created_at: file.created_at.clone(),
+                updated_at: file.updated_at.clone(),
+            };
+            let existing_id = worksheets.iter().find_map(|w| {
+                w.workspace_link
+                    .as_ref()
+                    .filter(|l| l.workspace_id == ws.id && l.file_id == file.id)
+                    .map(|_| w.id.clone())
+            });
+            if let Some(id) = existing_id {
+                let next: Vec<WorksheetTab> = (*worksheets)
+                    .iter()
+                    .map(|w| {
+                        if w.id == id {
+                            WorksheetTab {
+                                id: w.id.clone(),
+                                title: file.name.clone(),
+                                sql: file.content.clone(),
+                                workspace_link: Some(link.clone()),
+                            }
+                        } else {
+                            w.clone()
+                        }
+                    })
+                    .collect();
+                worksheets.set(next);
+                active_worksheet_id.set(id);
+                active_nav.set(NavSection::Worksheets);
+                return;
+            }
+            let num = *ws_counter;
+            ws_counter.set(num + 1);
+            let id = format!("ws-{}-{num}", js_sys::Date::now() as u64);
+            let mut next = (*worksheets).clone();
+            next.push(WorksheetTab {
+                id: id.clone(),
+                title: file.name,
+                sql: file.content,
+                workspace_link: Some(link),
+            });
+            worksheets.set(next);
+            active_worksheet_id.set(id);
+            active_nav.set(NavSection::Worksheets);
+        })
+    };
+
+    let link_worksheet_to_file = {
+        let worksheets = worksheets.clone();
+        Callback::from(move |(tab_id, link): (String, WorkspaceFileLink)| {
+            let next: Vec<WorksheetTab> = (*worksheets)
+                .iter()
+                .map(|w| {
+                    if w.id == tab_id {
+                        WorksheetTab {
+                            id: w.id.clone(),
+                            title: link.file_name.clone(),
+                            sql: w.sql.clone(),
+                            workspace_link: Some(link.clone()),
+                        }
+                    } else {
+                        w.clone()
+                    }
+                })
+                .collect();
+            worksheets.set(next);
         })
     };
 
@@ -201,6 +286,7 @@ fn app() -> Html {
                             id: w.id.clone(),
                             title: new_title.clone(),
                             sql: w.sql.clone(),
+                            workspace_link: w.workspace_link.clone(),
                         }
                     } else {
                         w.clone()
@@ -223,6 +309,7 @@ fn app() -> Html {
                             id: w.id.clone(),
                             title: w.title.clone(),
                             sql: next_sql.clone(),
+                            workspace_link: w.workspace_link.clone(),
                         }
                     } else {
                         w.clone()
@@ -316,6 +403,13 @@ fn app() -> Html {
                                 on_refresh_all={refresh_all.clone()}
                             />
                         },
+                        NavSection::Workspaces => html! {
+                            <WorkspacesPage
+                                db_tree={(*db_tree).clone()}
+                                on_open_workspace_file={open_workspace_file.clone()}
+                                on_notify={show_toast.clone()}
+                            />
+                        },
                         NavSection::Worksheets => html! {
                             <SqlEditorPage
                                 key={active_worksheet.id.clone()}
@@ -323,6 +417,9 @@ fn app() -> Html {
                                 db_tree={(*db_tree).clone()}
                                 on_change_sql={update_active_sql}
                                 on_open_table={open_table_in_databases.clone()}
+                                on_open_workspace_file={open_workspace_file.clone()}
+                                on_link_worksheet_to_file={link_worksheet_to_file.clone()}
+                                on_navigate_workspaces={on_navigate.reform(|_| NavSection::Workspaces)}
                                 on_refresh_db={refresh_all.clone()}
                                 on_notify={show_toast.clone()}
                             />
