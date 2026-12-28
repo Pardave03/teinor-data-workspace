@@ -224,6 +224,8 @@ pub struct WorkspaceListResponse {
 pub struct WorkspaceFileSummary {
     pub id: i64,
     pub workspace_id: i64,
+    #[serde(default)]
+    pub folder_id: Option<i64>,
     pub name: String,
     #[serde(default)]
     pub created_at: String,
@@ -240,6 +242,8 @@ pub struct WorkspaceFileListResponse {
 pub struct WorkspaceFileRecord {
     pub id: i64,
     pub workspace_id: i64,
+    #[serde(default)]
+    pub folder_id: Option<i64>,
     pub name: String,
     #[serde(default)]
     pub content: String,
@@ -250,16 +254,135 @@ pub struct WorkspaceFileRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceFolderRecord {
+    pub id: i64,
+    pub workspace_id: i64,
+    #[serde(default)]
+    pub parent_folder_id: Option<i64>,
+    pub name: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceFolderListResponse {
+    pub items: Vec<WorkspaceFolderRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceFileLink {
     pub workspace_id: i64,
     #[serde(default)]
     pub workspace_name: String,
+    #[serde(default)]
+    pub folder_id: Option<i64>,
     pub file_id: i64,
     pub file_name: String,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
+}
+
+pub fn folder_breadcrumb_chain(
+    folders: &[WorkspaceFolderRecord],
+    folder_id: i64,
+) -> Vec<WorkspaceFolderRecord> {
+    let mut chain = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut current = Some(folder_id);
+    while let Some(id) = current {
+        if !seen.insert(id) {
+            break;
+        }
+        if let Some(folder) = folders.iter().find(|f| f.id == id) {
+            chain.push(folder.clone());
+            current = folder.parent_folder_id;
+        } else {
+            break;
+        }
+    }
+    chain.reverse();
+    chain
+}
+
+pub fn folder_path_label(folders: &[WorkspaceFolderRecord], folder_id: Option<i64>) -> String {
+    let Some(id) = folder_id else {
+        return "Raíz".to_string();
+    };
+    let chain = folder_breadcrumb_chain(folders, id);
+    if chain.is_empty() {
+        format!("Carpeta #{id}")
+    } else {
+        chain
+            .into_iter()
+            .map(|f| f.name)
+            .collect::<Vec<_>>()
+            .join(" / ")
+    }
+}
+
+pub fn folder_descendant_ids(
+    folders: &[WorkspaceFolderRecord],
+    root_folder_id: i64,
+) -> std::collections::BTreeSet<i64> {
+    let mut descendants = std::collections::BTreeSet::new();
+    let mut stack = vec![root_folder_id];
+    while let Some(pid) = stack.pop() {
+        for f in folders {
+            if f.parent_folder_id == Some(pid) && descendants.insert(f.id) {
+                stack.push(f.id);
+            }
+        }
+    }
+    descendants
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderTreeItem {
+    pub folder: WorkspaceFolderRecord,
+    pub depth: usize,
+    pub path_label: String,
+}
+
+pub fn flatten_folder_tree(folders: &[WorkspaceFolderRecord]) -> Vec<FolderTreeItem> {
+    fn visit(
+        folders: &[WorkspaceFolderRecord],
+        parent_id: Option<i64>,
+        depth: usize,
+        prefix: &str,
+        seen: &mut std::collections::BTreeSet<i64>,
+        out: &mut Vec<FolderTreeItem>,
+    ) {
+        let mut children: Vec<&WorkspaceFolderRecord> = folders
+            .iter()
+            .filter(|f| f.parent_folder_id == parent_id)
+            .collect();
+        children.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        for child in children {
+            if !seen.insert(child.id) {
+                continue;
+            }
+            let path_label = if prefix.is_empty() {
+                child.name.clone()
+            } else {
+                format!("{prefix} / {}", child.name)
+            };
+            out.push(FolderTreeItem {
+                folder: child.clone(),
+                depth,
+                path_label: path_label.clone(),
+            });
+            visit(folders, Some(child.id), depth + 1, &path_label, seen, out);
+        }
+    }
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    visit(folders, None, 0, "", &mut seen, &mut out);
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

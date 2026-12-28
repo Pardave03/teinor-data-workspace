@@ -409,6 +409,19 @@ pub fn icon_folder(size: u32) -> Html {
     )
 }
 
+pub fn icon_folder_plus(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                <path d="M12 11v6" />
+                <path d="M9 14h6" />
+            </>
+        },
+    )
+}
+
 pub fn icon_save(size: u32) -> Html {
     svg_icon(
         size,

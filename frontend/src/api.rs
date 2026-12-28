@@ -10,7 +10,8 @@ use crate::models::{
     ErrorDetail, HealthResponse, QueryExecuteRequest, QueryExecuteResponse, QueryExplainResponse,
     QueryHistoryItem, QueryHistoryResponse, SavedQueryRecord, TableDetailResponse,
     UploadCsvResponse, UploadHistoryItem, WorkspaceFileListResponse, WorkspaceFileRecord,
-    WorkspaceFileSummary, WorkspaceListResponse, WorkspaceRecord,
+    WorkspaceFileSummary, WorkspaceFolderListResponse, WorkspaceFolderRecord, WorkspaceListResponse,
+    WorkspaceRecord,
 };
 
 const COMPILED_API_BASE: Option<&str> = option_env!("TEINOR_API_BASE");
@@ -81,6 +82,21 @@ async fn put_json<B: Serialize, T: serde::de::DeserializeOwned>(
     let base = api_base();
     let url = format!("{base}{path}");
     let resp = Request::put(&url)
+        .json(body)
+        .map_err(|e| format!("Error al serializar la solicitud: {e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
+    parse_json(resp).await
+}
+
+async fn patch_json<B: Serialize, T: serde::de::DeserializeOwned>(
+    path: &str,
+    body: &B,
+) -> Result<T, String> {
+    let base = api_base();
+    let url = format!("{base}{path}");
+    let resp = Request::patch(&url)
         .json(body)
         .map_err(|e| format!("Error al serializar la solicitud: {e}"))?
         .send()
@@ -352,6 +368,85 @@ pub async fn duplicate_workspace_file(
             .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
         parse_json(resp).await
     }
+}
+
+pub async fn get_workspace_folders(
+    workspace_id: i64,
+) -> Result<Vec<WorkspaceFolderRecord>, String> {
+    let parsed: WorkspaceFolderListResponse =
+        get_json(&format!("/workspaces/{workspace_id}/folders")).await?;
+    Ok(parsed.items)
+}
+
+pub async fn create_workspace_folder(
+    workspace_id: i64,
+    name: &str,
+    parent_folder_id: Option<i64>,
+) -> Result<WorkspaceFolderRecord, String> {
+    post_json(
+        &format!("/workspaces/{workspace_id}/folders"),
+        &json!({
+            "name": name,
+            "parent_folder_id": parent_folder_id
+        }),
+    )
+    .await
+}
+
+pub async fn get_workspace_folder(
+    workspace_id: i64,
+    folder_id: i64,
+) -> Result<WorkspaceFolderRecord, String> {
+    get_json(&format!("/workspaces/{workspace_id}/folders/{folder_id}")).await
+}
+
+pub async fn rename_workspace_folder(
+    workspace_id: i64,
+    folder_id: i64,
+    name: &str,
+) -> Result<WorkspaceFolderRecord, String> {
+    put_json(
+        &format!("/workspaces/{workspace_id}/folders/{folder_id}"),
+        &json!({ "name": name }),
+    )
+    .await
+}
+
+pub async fn move_workspace_folder(
+    workspace_id: i64,
+    folder_id: i64,
+    parent_folder_id: Option<i64>,
+) -> Result<WorkspaceFolderRecord, String> {
+    patch_json(
+        &format!("/workspaces/{workspace_id}/folders/{folder_id}/move"),
+        &json!({ "parent_folder_id": parent_folder_id }),
+    )
+    .await
+}
+
+pub async fn delete_workspace_folder(workspace_id: i64, folder_id: i64) -> Result<(), String> {
+    delete_req(&format!("/workspaces/{workspace_id}/folders/{folder_id}")).await
+}
+
+pub async fn get_folder_files(
+    workspace_id: i64,
+    folder_id: i64,
+) -> Result<Vec<WorkspaceFileSummary>, String> {
+    let parsed: WorkspaceFileListResponse =
+        get_json(&format!("/workspaces/{workspace_id}/folders/{folder_id}/files")).await?;
+    Ok(parsed.items)
+}
+
+pub async fn move_workspace_file(
+    workspace_id: i64,
+    file_id: i64,
+    folder_id: Option<i64>,
+) -> Result<WorkspaceFileRecord, String> {
+    patch_json(
+        &format!("/workspaces/{workspace_id}/files/{file_id}/move"),
+        &json!({ "folder_id": folder_id }),
+    )
+    .await
 }
 
 pub async fn get_dashboard_summary(

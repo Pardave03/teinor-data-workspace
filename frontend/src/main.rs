@@ -171,6 +171,7 @@ fn app() -> Html {
             let link = WorkspaceFileLink {
                 workspace_id: ws.id,
                 workspace_name: ws.name.clone(),
+                folder_id: file.folder_id,
                 file_id: file.id,
                 file_name: file.name.clone(),
                 created_at: file.created_at.clone(),

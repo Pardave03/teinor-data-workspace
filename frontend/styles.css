@@ -2045,6 +2045,57 @@ html.dark .toast {
   background: var(--bg-selected);
 }
 
+.ws-tree-group {
+  margin-top: 4px;
+  margin-bottom: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+  margin-left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ws-breadcrumb-bar {
+  margin-top: 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ws-crumb {
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.ws-crumb:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.ws-crumb.active {
+  background: var(--bg-surface);
+  color: var(--brand);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+
 /* Responsive */
 @media (max-width: 1020px) {
   .kpi-grid {

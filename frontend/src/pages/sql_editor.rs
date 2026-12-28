@@ -13,11 +13,144 @@ use crate::components::icons::{
     icon_trash, icon_worksheet,
 };
 use crate::models::{
-    copy_text_to_clipboard, format_int_commas, is_json_null, json_as_f64, json_cell_to_string,
-    DatabaseTreeResponse, LabelValueItem, QueryExecuteResponse, QueryExplainResponse,
-    SavedQueryRecord, TableDetailResponse, WorkspaceFileLink, WorkspaceFileRecord,
-    WorkspaceFileSummary, WorkspaceRecord, WorksheetTab,
+    copy_text_to_clipboard, flatten_folder_tree, folder_path_label, format_int_commas,
+    is_json_null, json_as_f64, json_cell_to_string, DatabaseTreeResponse, LabelValueItem,
+    QueryExecuteResponse, QueryExplainResponse, SavedQueryRecord, TableDetailResponse,
+    WorkspaceFileLink, WorkspaceFileRecord, WorkspaceFileSummary, WorkspaceFolderRecord,
+    WorkspaceRecord, WorksheetTab,
 };
+
+struct WsTreeRenderCtx<'a> {
+    ws: &'a WorkspaceRecord,
+    folders: &'a [WorkspaceFolderRecord],
+    files: &'a [WorkspaceFileSummary],
+    open_folders: &'a BTreeSet<i64>,
+    filter_term: &'a str,
+    active_link: Option<&'a WorkspaceFileLink>,
+    on_toggle_folder: &'a Callback<i64>,
+    on_open_file: &'a Callback<(WorkspaceRecord, i64)>,
+    on_dup_file: &'a Callback<(i64, i64)>,
+}
+
+fn folder_subtree_matches(
+    ctx: &WsTreeRenderCtx<'_>,
+    folder_id: i64,
+) -> bool {
+    if ctx.filter_term.is_empty() {
+        return true;
+    }
+    if ctx
+        .folders
+        .iter()
+        .find(|f| f.id == folder_id)
+        .map(|f| f.name.to_lowercase().contains(ctx.filter_term))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if ctx
+        .files
+        .iter()
+        .any(|f| f.folder_id == Some(folder_id) && f.name.to_lowercase().contains(ctx.filter_term))
+    {
+        return true;
+    }
+    ctx.folders
+        .iter()
+        .any(|child| child.parent_folder_id == Some(folder_id) && folder_subtree_matches(ctx, child.id))
+}
+
+fn render_ws_file_row(
+    ctx: &WsTreeRenderCtx<'_>,
+    file: &WorkspaceFileSummary,
+    depth: usize,
+) -> Html {
+    let is_open_tab = ctx
+        .active_link
+        .map(|l| l.workspace_id == file.workspace_id && l.file_id == file.id)
+        .unwrap_or(false);
+    let indent = 6 + depth.min(5) * 14;
+    let ws_c = ctx.ws.clone();
+    let fid = file.id;
+    let wsid = file.workspace_id;
+    let on_open = ctx.on_open_file.clone();
+    let on_dup = ctx.on_dup_file.clone();
+    html! {
+        <div
+            class={if is_open_tab { "tree-row active" } else { "tree-row" }}
+            style={format!("padding-left: {indent}px;")}
+            onclick={Callback::from(move |_| on_open.emit((ws_c.clone(), fid)))}
+            title={format!("Creado: {} · Modificado: {}", file.created_at, file.updated_at)}
+        >
+            <span style="color: var(--brand); display: flex;">{ icon_worksheet(12) }</span>
+            <span class="mono truncate" style="font-size: 11.5px; flex: 1;">{ &file.name }</span>
+            <span class="tree-row-actions">
+                <button
+                    class="icon-btn icon-btn-sm"
+                    title="Duplicar archivo"
+                    onclick={Callback::from(move |e: MouseEvent| {
+                        e.stop_propagation();
+                        on_dup.emit((wsid, fid));
+                    })}
+                >
+                    { icon_copy(11) }
+                </button>
+            </span>
+        </div>
+    }
+}
+
+fn render_ws_branch(
+    ctx: &WsTreeRenderCtx<'_>,
+    parent_id: Option<i64>,
+    depth: usize,
+) -> Html {
+    let mut subfolders: Vec<&WorkspaceFolderRecord> = ctx
+        .folders
+        .iter()
+        .filter(|f| f.parent_folder_id == parent_id && folder_subtree_matches(ctx, f.id))
+        .collect();
+    subfolders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+
+    let branch_files: Vec<&WorkspaceFileSummary> = ctx
+        .files
+        .iter()
+        .filter(|f| {
+            f.folder_id == parent_id
+                && (ctx.filter_term.is_empty() || f.name.to_lowercase().contains(ctx.filter_term))
+        })
+        .collect();
+
+    html! {
+        <>
+            { for subfolders.into_iter().map(|folder| {
+                let fid = folder.id;
+                let is_open = ctx.open_folders.contains(&fid) || !ctx.filter_term.is_empty();
+                let indent = 4 + depth.min(5) * 14;
+                let on_toggle = ctx.on_toggle_folder.clone();
+                html! {
+                    <div>
+                        <button
+                            class="tree-row"
+                            style={format!("padding-left: {indent}px;")}
+                            onclick={Callback::from(move |_| on_toggle.emit(fid))}
+                        >
+                            <span class="muted">
+                                { if is_open { icon_chevron_down(11) } else { icon_chevron_right(11) } }
+                            </span>
+                            <span style="color: var(--brand); display: flex;">{ icon_folder(12) }</span>
+                            <span class="truncate" style="font-size: 11.5px; font-weight: 600; flex: 1;">{ &folder.name }</span>
+                        </button>
+                        { if is_open {
+                            render_ws_branch(ctx, Some(fid), depth + 1)
+                        } else { html! {} } }
+                    </div>
+                }
+            }) }
+            { for branch_files.into_iter().map(|file| render_ws_file_row(ctx, file, depth)) }
+        </>
+    }
+}
 
 #[derive(Properties, PartialEq)]
 pub struct SqlEditorProps {
@@ -66,6 +199,8 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
             .map(|l| l.workspace_id)
     });
     let ws_files = use_state(Vec::<WorkspaceFileSummary>::new);
+    let ws_folders = use_state(Vec::<WorkspaceFolderRecord>::new);
+    let open_ws_folders = use_state(BTreeSet::<i64>::new);
     let ws_files_tick = use_state(|| 0u32);
     let ws_files_loading = use_state(|| false);
     let ws_files_err = use_state(|| None::<String>);
@@ -74,6 +209,8 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
     // Save-to-Workspace modal (for unlinked worksheets)
     let ws_save_modal_open = use_state(|| false);
     let ws_save_target_id = use_state(|| None::<i64>);
+    let ws_save_folders = use_state(Vec::<WorkspaceFolderRecord>::new);
+    let ws_save_folder_id = use_state(|| None::<i64>);
     let ws_save_new_ws_name = use_state(|| "My Workspace".to_string());
     let ws_save_filename = use_state(String::new);
     let ws_save_err = use_state(|| None::<String>);
@@ -156,6 +293,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         let sel_id = *selected_ws_id;
         let tick = *ws_files_tick;
         let ws_files = ws_files.clone();
+        let ws_folders = ws_folders.clone();
         let ws_files_loading = ws_files_loading.clone();
         let ws_files_err = ws_files_err.clone();
         use_effect_with((sel_id, tick), move |(id_opt, _)| {
@@ -163,6 +301,10 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                 spawn_local(async move {
                     ws_files_loading.set(true);
                     ws_files_err.set(None);
+                    match api::get_workspace_folders(ws_id).await {
+                        Ok(flist) => ws_folders.set(flist),
+                        Err(_) => ws_folders.set(Vec::new()),
+                    }
                     match api::get_workspace_files(ws_id).await {
                         Ok(list) => ws_files.set(list),
                         Err(e) => {
@@ -173,7 +315,41 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                     ws_files_loading.set(false);
                 });
             } else {
+                ws_folders.set(Vec::new());
                 ws_files.set(Vec::new());
+            }
+            || ()
+        });
+    }
+
+    {
+        let target_id = *ws_save_target_id;
+        let modal_open = *ws_save_modal_open;
+        let ws_save_folders = ws_save_folders.clone();
+        let ws_save_folder_id = ws_save_folder_id.clone();
+        use_effect_with((target_id, modal_open), move |(id_opt, is_open)| {
+            if *is_open {
+                if let Some(ws_id) = *id_opt {
+                    spawn_local(async move {
+                        match api::get_workspace_folders(ws_id).await {
+                            Ok(flist) => {
+                                if let Some(fid) = *ws_save_folder_id {
+                                    if !flist.iter().any(|f| f.id == fid) {
+                                        ws_save_folder_id.set(None);
+                                    }
+                                }
+                                ws_save_folders.set(flist);
+                            }
+                            Err(_) => {
+                                ws_save_folders.set(Vec::new());
+                                ws_save_folder_id.set(None);
+                            }
+                        }
+                    });
+                } else {
+                    ws_save_folders.set(Vec::new());
+                    ws_save_folder_id.set(None);
+                }
             }
             || ()
         });
@@ -363,6 +539,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         let ws_save_modal_open = ws_save_modal_open.clone();
         let ws_save_filename = ws_save_filename.clone();
         let ws_save_target_id = ws_save_target_id.clone();
+        let ws_save_folder_id = ws_save_folder_id.clone();
         let ws_save_err = ws_save_err.clone();
         let selected_ws_id = *selected_ws_id;
         let on_link = props.on_link_worksheet_to_file.clone();
@@ -389,6 +566,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                             let new_link = WorkspaceFileLink {
                                 workspace_id: updated.workspace_id,
                                 workspace_name: link.workspace_name.clone(),
+                                folder_id: updated.folder_id,
                                 file_id: updated.id,
                                 file_name: updated.name.clone(),
                                 created_at: updated.created_at.clone(),
@@ -422,6 +600,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                 if ws_save_target_id.is_none() {
                     ws_save_target_id.set(selected_ws_id);
                 }
+                ws_save_folder_id.set(None);
                 ws_save_err.set(None);
                 ws_save_modal_open.set(true);
             }
@@ -432,6 +611,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         let worksheet = props.worksheet.clone();
         let ws_list = ws_list.clone();
         let ws_save_target_id = ws_save_target_id.clone();
+        let ws_save_folder_id = ws_save_folder_id.clone();
         let ws_save_new_ws_name = ws_save_new_ws_name.clone();
         let ws_save_filename = ws_save_filename.clone();
         let ws_save_err = ws_save_err.clone();
@@ -464,6 +644,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
 
             let tab_id = worksheet.id.clone();
             let sql_text = worksheet.sql.clone();
+            let dest_folder_opt = if existing_ws.is_some() { *ws_save_folder_id } else { None };
             let ws_save_err = ws_save_err.clone();
             let ws_save_modal_open = ws_save_modal_open.clone();
             let saving_ws_file = saving_ws_file.clone();
@@ -482,13 +663,21 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                 match target_ws {
                     Ok(ws) => match api::create_workspace_file(ws.id, &file_name, &sql_text).await {
                         Ok(created) => {
+                            let final_file = if let Some(fid) = dest_folder_opt {
+                                api::move_workspace_file(ws.id, created.id, Some(fid))
+                                    .await
+                                    .unwrap_or(created)
+                            } else {
+                                created
+                            };
                             let link = WorkspaceFileLink {
                                 workspace_id: ws.id,
                                 workspace_name: ws.name.clone(),
-                                file_id: created.id,
-                                file_name: created.name.clone(),
-                                created_at: created.created_at.clone(),
-                                updated_at: created.updated_at.clone(),
+                                folder_id: final_file.folder_id,
+                                file_id: final_file.id,
+                                file_name: final_file.name.clone(),
+                                created_at: final_file.created_at.clone(),
+                                updated_at: final_file.updated_at.clone(),
                             };
                             on_link.emit((tab_id, link));
                             selected_ws_id.set(Some(ws.id));
@@ -497,7 +686,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                             ws_save_modal_open.set(false);
                             on_notify.emit(format!(
                                 "Guardado como '{}' en Workspace '{}'.",
-                                created.name, ws.name
+                                final_file.name, ws.name
                             ));
                         }
                         Err(err) => ws_save_err.set(Some(err)),
@@ -593,13 +782,55 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         })
         .collect();
 
-    let filtered_ws_files: Vec<&WorkspaceFileSummary> = ws_files
-        .iter()
-        .filter(|f| filter_term.is_empty() || f.name.to_lowercase().contains(&filter_term))
-        .collect();
-
     let active_ws_record: Option<WorkspaceRecord> = (*selected_ws_id)
         .and_then(|id| ws_list.iter().find(|w| w.id == id).cloned());
+
+    let toggle_ws_folder = {
+        let open_ws_folders = open_ws_folders.clone();
+        Callback::from(move |fid: i64| {
+            let mut next = (*open_ws_folders).clone();
+            if next.contains(&fid) {
+                next.remove(&fid);
+            } else {
+                next.insert(fid);
+            }
+            open_ws_folders.set(next);
+        })
+    };
+
+    let open_ws_file_cb = {
+        let on_open = props.on_open_workspace_file.clone();
+        let on_notify = props.on_notify.clone();
+        Callback::from(move |(ws_rec, fid): (WorkspaceRecord, i64)| {
+            let wsid = ws_rec.id;
+            let on_open = on_open.clone();
+            let on_notify = on_notify.clone();
+            spawn_local(async move {
+                match api::get_workspace_file(wsid, fid).await {
+                    Ok(full) => on_open.emit((ws_rec, full)),
+                    Err(err) => on_notify.emit(format!("Error al abrir archivo: {err}")),
+                }
+            });
+        })
+    };
+
+    let dup_ws_file_cb = {
+        let ws_files_tick = ws_files_tick.clone();
+        let on_notify = props.on_notify.clone();
+        Callback::from(move |(wsid, fid): (i64, i64)| {
+            let ws_files_tick = ws_files_tick.clone();
+            let on_notify = on_notify.clone();
+            spawn_local(async move {
+                match api::duplicate_workspace_file(wsid, fid, None).await {
+                    Ok(copy) => {
+                        ws_files_tick.set(ws_files_tick.wrapping_add(1));
+                        on_notify.emit(format!("Copia '{}' creada.", copy.name));
+                    }
+                    Err(err) => on_notify.emit(format!("Error al duplicar: {err}")),
+                }
+            });
+        })
+    };
 
     let ws_is_undeployed = (*ws_err)
         .as_deref()
@@ -781,88 +1012,36 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                                     html! { <div class="alert alert-err" style="font-size: 11px;">{ ferr }</div> }
                                                 } else if *ws_files_loading && ws_files.is_empty() {
                                                     html! { <div class="muted" style="font-size: 11.5px;">{ "Cargando archivos…" }</div> }
-                                                } else if filtered_ws_files.is_empty() {
-                                                    html! {
-                                                        <div class="empty-state" style="padding: 18px 8px;">
-                                                            { icon_worksheet(16) }
-                                                            <div class="empty-state-title" style="font-size: 11.5px;">{ "Sin archivos SQL" }</div>
-                                                            <div class="empty-state-desc" style="font-size: 10.5px;">
-                                                                { "Usa Guardar .sql en la barra superior para guardar tu consulta en este Workspace." }
+                                                } else if let Some(ws_rec) = active_ws_record.as_ref() {
+                                                    if ws_files.is_empty() && ws_folders.is_empty() {
+                                                        html! {
+                                                            <div class="empty-state" style="padding: 18px 8px;">
+                                                                { icon_worksheet(16) }
+                                                                <div class="empty-state-title" style="font-size: 11.5px;">{ "Workspace vacío" }</div>
+                                                                <div class="empty-state-desc" style="font-size: 10.5px;">
+                                                                    { "Usa Guardar en Workspace arriba o crea carpetas desde la vista Workspaces." }
+                                                                </div>
                                                             </div>
-                                                        </div>
+                                                        }
+                                                    } else {
+                                                        let ctx = WsTreeRenderCtx {
+                                                            ws: ws_rec,
+                                                            folders: &ws_folders,
+                                                            files: &ws_files,
+                                                            open_folders: &open_ws_folders,
+                                                            filter_term: &filter_term,
+                                                            active_link: props.worksheet.workspace_link.as_ref(),
+                                                            on_toggle_folder: &toggle_ws_folder,
+                                                            on_open_file: &open_ws_file_cb,
+                                                            on_dup_file: &dup_ws_file_cb,
+                                                        };
+                                                        html! {
+                                                            <div class="stack" style="gap: 2px;">
+                                                                { render_ws_branch(&ctx, None, 0) }
+                                                            </div>
+                                                        }
                                                     }
-                                                } else {
-                                                    html! {
-                                                        <div class="stack" style="gap: 2px;">
-                                                            { for filtered_ws_files.into_iter().map(|f| {
-                                                                let is_open_tab = props
-                                                                    .worksheet
-                                                                    .workspace_link
-                                                                    .as_ref()
-                                                                    .map(|l| l.workspace_id == f.workspace_id && l.file_id == f.id)
-                                                                    .unwrap_or(false);
-                                                                let wsid = f.workspace_id;
-                                                                let fid = f.id;
-                                                                let ws_opt = active_ws_record.clone();
-                                                                let on_open = props.on_open_workspace_file.clone();
-                                                                let on_notify = props.on_notify.clone();
-
-                                                                let open_cb = Callback::from(move |_| {
-                                                                    let Some(ws_rec) = ws_opt.clone() else {
-                                                                        return;
-                                                                    };
-                                                                    let on_open = on_open.clone();
-                                                                    let on_notify = on_notify.clone();
-                                                                    spawn_local(async move {
-                                                                        match api::get_workspace_file(wsid, fid).await {
-                                                                            Ok(full) => on_open.emit((ws_rec, full)),
-                                                                            Err(err) => on_notify.emit(format!("Error al abrir archivo: {err}")),
-                                                                        }
-                                                                    });
-                                                                });
-
-                                                                let dup_cb = {
-                                                                    let ws_files_tick = ws_files_tick.clone();
-                                                                    let on_notify = props.on_notify.clone();
-                                                                    Callback::from(move |e: MouseEvent| {
-                                                                        e.stop_propagation();
-                                                                        let ws_files_tick = ws_files_tick.clone();
-                                                                        let on_notify = on_notify.clone();
-                                                                        spawn_local(async move {
-                                                                            match api::duplicate_workspace_file(wsid, fid, None).await {
-                                                                                Ok(copy) => {
-                                                                                    ws_files_tick.set(ws_files_tick.wrapping_add(1));
-                                                                                    on_notify.emit(format!("Copia '{}' creada.", copy.name));
-                                                                                }
-                                                                                Err(err) => on_notify.emit(format!("Error al duplicar: {err}")),
-                                                                            }
-                                                                        });
-                                                                    })
-                                                                };
-
-                                                                html! {
-                                                                    <div
-                                                                        class={if is_open_tab { "tree-row active" } else { "tree-row" }}
-                                                                        onclick={open_cb}
-                                                                        title={format!("Creado: {} · Modificado: {}", f.created_at, f.updated_at)}
-                                                                    >
-                                                                        <span style="color: var(--brand); display: flex;">{ icon_worksheet(12) }</span>
-                                                                        <span class="mono truncate" style="font-size: 11.5px; flex: 1;">{ &f.name }</span>
-                                                                        <span class="tree-row-actions">
-                                                                            <button
-                                                                                class="icon-btn icon-btn-sm"
-                                                                                title="Duplicar archivo"
-                                                                                onclick={dup_cb}
-                                                                            >
-                                                                                { icon_copy(11) }
-                                                                            </button>
-                                                                        </span>
-                                                                    </div>
-                                                                }
-                                                            }) }
-                                                        </div>
-                                                    }
-                                                } }
+                                                } else { html! {} } }
                                             </div>
                                         }
                                     } }
@@ -1185,14 +1364,19 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                             { "Solo lectura · SELECT / WITH" }
                         </span>
                         { if let Some(link) = props.worksheet.workspace_link.as_ref() {
+                            let loc = if link.folder_id.is_some() && !ws_folders.is_empty() && *selected_ws_id == Some(link.workspace_id) {
+                                format!("{} / {} / {}", link.workspace_name, folder_path_label(&ws_folders, link.folder_id), link.file_name)
+                            } else {
+                                format!("{} / {}", link.workspace_name, link.file_name)
+                            };
                             html! {
                                 <span
                                     class="badge badge-ok truncate"
-                                    style="font-size: 10.5px; max-width: 240px;"
+                                    style="font-size: 10.5px; max-width: 280px;"
                                     title={format!("Creado: {} · Modificado: {}", link.created_at, link.updated_at)}
                                 >
                                     { icon_folder(11) }
-                                    <span class="truncate">{ format!("{} / {}", link.workspace_name, link.file_name) }</span>
+                                    <span class="truncate">{ loc }</span>
                                 </span>
                             }
                         } else { html! {} } }
@@ -1733,27 +1917,58 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                     </div>
                                 }
                             } else {
+                                let save_flat_folders = flatten_folder_tree(&ws_save_folders);
                                 html! {
-                                    <div>
-                                        <label class="field-label">{ "Workspace destino" }</label>
-                                        <select
-                                            class="select input-full"
-                                            value={ws_save_target_id.map(|id| id.to_string()).unwrap_or_default()}
-                                            onchange={{
-                                                let target = ws_save_target_id.clone();
-                                                Callback::from(move |e: Event| {
-                                                    if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
-                                                        if let Ok(id) = el.value().parse::<i64>() {
-                                                            target.set(Some(id));
+                                    <div class="stack" style="gap: 10px;">
+                                        <div>
+                                            <label class="field-label">{ "Workspace destino" }</label>
+                                            <select
+                                                class="select input-full"
+                                                value={ws_save_target_id.map(|id| id.to_string()).unwrap_or_default()}
+                                                onchange={{
+                                                    let target = ws_save_target_id.clone();
+                                                    let f_target = ws_save_folder_id.clone();
+                                                    Callback::from(move |e: Event| {
+                                                        if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
+                                                            if let Ok(id) = el.value().parse::<i64>() {
+                                                                target.set(Some(id));
+                                                                f_target.set(None);
+                                                            }
                                                         }
-                                                    }
-                                                })
-                                            }}
-                                        >
-                                            { for ws_list.iter().map(|w| {
-                                                html! { <option value={w.id.to_string()}>{ &w.name }</option> }
-                                            }) }
-                                        </select>
+                                                    })
+                                                }}
+                                            >
+                                                { for ws_list.iter().map(|w| {
+                                                    html! { <option value={w.id.to_string()}>{ &w.name }</option> }
+                                                }) }
+                                            </select>
+                                        </div>
+
+                                        <div>
+                                            <label class="field-label">{ "Carpeta destino (opcional)" }</label>
+                                            <select
+                                                class="select input-full"
+                                                value={ws_save_folder_id.map(|id| id.to_string()).unwrap_or_default()}
+                                                onchange={{
+                                                    let f_target = ws_save_folder_id.clone();
+                                                    Callback::from(move |e: Event| {
+                                                        if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
+                                                            let v = el.value();
+                                                            if v.trim().is_empty() {
+                                                                f_target.set(None);
+                                                            } else if let Ok(fid) = v.trim().parse::<i64>() {
+                                                                f_target.set(Some(fid));
+                                                            }
+                                                        }
+                                                    })
+                                                }}
+                                            >
+                                                <option value="">{ "Raíz del Workspace" }</option>
+                                                { for save_flat_folders.iter().map(|item| {
+                                                    html! { <option value={item.folder.id.to_string()}>{ &item.path_label }</option> }
+                                                }) }
+                                            </select>
+                                        </div>
                                     </div>
                                 }
                             } }
