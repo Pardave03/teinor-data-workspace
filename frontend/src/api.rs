@@ -7,11 +7,11 @@ use web_sys::{File, FormData, RequestInit, RequestMode, Response};
 
 use crate::models::{
     CatalogEntry, ColumnInfo, CreateTableResponse, DashboardSummaryResponse, DatabaseTreeResponse,
-    ErrorDetail, HealthResponse, QueryExecuteRequest, QueryExecuteResponse, QueryExplainResponse,
-    QueryHistoryItem, QueryHistoryResponse, SavedQueryRecord, TableDetailResponse,
-    UploadCsvResponse, UploadHistoryItem, WorkspaceFileListResponse, WorkspaceFileRecord,
-    WorkspaceFileSummary, WorkspaceFolderListResponse, WorkspaceFolderRecord, WorkspaceListResponse,
-    WorkspaceRecord,
+    EditorSaveOutcome, ErrorDetail, HealthResponse, QueryExecuteRequest, QueryExecuteResponse,
+    QueryExplainResponse, QueryHistoryItem, QueryHistoryResponse, SavedQueryRecord,
+    TableDetailResponse, UploadCsvResponse, UploadHistoryItem, WorkspaceFileListResponse,
+    WorkspaceFileRecord, WorkspaceFileSummary, WorkspaceFolderListResponse, WorkspaceFolderRecord,
+    WorkspaceListResponse, WorkspaceRecord,
 };
 
 const COMPILED_API_BASE: Option<&str> = option_env!("TEINOR_API_BASE");
@@ -312,15 +312,22 @@ pub async fn create_workspace_file(
     workspace_id: i64,
     name: &str,
     content: &str,
+    folder_id: Option<i64>,
 ) -> Result<WorkspaceFileRecord, String> {
-    post_json(
+    let created: WorkspaceFileRecord = post_json(
         &format!("/workspaces/{workspace_id}/files"),
         &json!({
             "name": name,
-            "content": content
+            "content": content,
+            "folder_id": folder_id
         }),
     )
-    .await
+    .await?;
+    // Backward compatibility if Render backend is briefly still on pre-f010c76.
+    if folder_id.is_some() && created.folder_id != folder_id {
+        return move_workspace_file(workspace_id, created.id, folder_id).await;
+    }
+    Ok(created)
 }
 
 pub async fn get_workspace_file(
@@ -344,6 +351,71 @@ pub async fn update_workspace_file(
         }),
     )
     .await
+}
+
+pub async fn save_workspace_editor_file(
+    workspace_id: i64,
+    file_id: i64,
+    file_name: &str,
+    content: &str,
+    expected_updated_at: &str,
+) -> Result<EditorSaveOutcome, String> {
+    let base = api_base();
+    let url = format!("{base}/workspaces/{workspace_id}/files/{file_id}/editor-save");
+    let resp = Request::put(&url)
+        .json(&json!({
+            "content": content,
+            "expected_updated_at": expected_updated_at
+        }))
+        .map_err(|e| format!("Error al serializar la solicitud: {e}"))?
+        .send()
+        .await
+        .map_err(|e| format!("Sin conexión con el servidor FastAPI ({base}): {e}"))?;
+
+    if resp.ok() {
+        let saved = resp
+            .json::<WorkspaceFileRecord>()
+            .await
+            .map_err(|e| format!("Error al interpretar la respuesta JSON: {e}"))?;
+        return Ok(EditorSaveOutcome::Saved(saved));
+    }
+
+    let status = resp.status();
+    let raw_body = resp.text().await.unwrap_or_default();
+    if status == 409 {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_body) {
+            if let Some(detail_obj) = val.get("detail").and_then(|d| d.as_object()) {
+                let message = detail_obj
+                    .get("message")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("El archivo cambió desde que se abrió. Recárgalo antes de guardar.")
+                    .to_string();
+                let current_updated_at = detail_obj
+                    .get("current_updated_at")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                return Ok(EditorSaveOutcome::Conflict {
+                    message,
+                    current_updated_at,
+                });
+            }
+            if let Some(detail_str) = val.get("detail").and_then(|d| d.as_str()) {
+                return Err(detail_str.to_string());
+            }
+        }
+        return Err("Conflicto (409) al guardar el archivo.".to_string());
+    }
+
+    if let Ok(err) = serde_json::from_str::<ErrorDetail>(&raw_body) {
+        if status == 404 && err.detail.eq_ignore_ascii_case("Not Found") {
+            let updated = update_workspace_file(workspace_id, file_id, file_name, content).await?;
+            return Ok(EditorSaveOutcome::Saved(updated));
+        }
+        return Err(err.detail);
+    }
+
+    Err(format!("Error HTTP {status}"))
 }
 
 pub async fn delete_workspace_file(workspace_id: i64, file_id: i64) -> Result<(), String> {

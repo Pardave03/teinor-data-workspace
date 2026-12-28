@@ -14,11 +14,22 @@ use crate::components::icons::{
 };
 use crate::models::{
     copy_text_to_clipboard, flatten_folder_tree, folder_path_label, format_int_commas,
-    is_json_null, json_as_f64, json_cell_to_string, DatabaseTreeResponse, LabelValueItem,
-    QueryExecuteResponse, QueryExplainResponse, SavedQueryRecord, TableDetailResponse,
-    WorkspaceFileLink, WorkspaceFileRecord, WorkspaceFileSummary, WorkspaceFolderRecord,
-    WorkspaceRecord, WorksheetTab,
+    is_json_null, json_as_f64, json_cell_to_string, DatabaseTreeResponse, EditorSaveOutcome,
+    LabelValueItem, QueryExecuteResponse, QueryExplainResponse, SavedQueryRecord,
+    TableDetailResponse, WorkspaceFileLink, WorkspaceFileRecord, WorkspaceFileSummary,
+    WorkspaceFolderRecord, WorkspaceRecord, WorksheetTab,
 };
+
+#[derive(Clone, Debug, PartialEq)]
+struct EditorSaveConflict {
+    workspace_id: i64,
+    workspace_name: String,
+    file_id: i64,
+    file_name: String,
+    expected_updated_at: String,
+    current_updated_at: String,
+    message: String,
+}
 
 struct WsTreeRenderCtx<'a> {
     ws: &'a WorkspaceRecord,
@@ -214,6 +225,8 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
     let ws_save_new_ws_name = use_state(|| "My Workspace".to_string());
     let ws_save_filename = use_state(String::new);
     let ws_save_err = use_state(|| None::<String>);
+    let ws_conflict = use_state(|| None::<EditorSaveConflict>);
+    let resolving_conflict = use_state(|| false);
 
     // Save/Edit query modal state
     let save_modal_open = use_state(|| false);
@@ -532,16 +545,49 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
         })
     };
 
-    let trigger_save_workspace_file = {
+    let open_save_as_workspace = {
         let worksheet = props.worksheet.clone();
-        let saving_ws_file = saving_ws_file.clone();
-        let ws_files_tick = ws_files_tick.clone();
         let ws_save_modal_open = ws_save_modal_open.clone();
         let ws_save_filename = ws_save_filename.clone();
         let ws_save_target_id = ws_save_target_id.clone();
         let ws_save_folder_id = ws_save_folder_id.clone();
         let ws_save_err = ws_save_err.clone();
         let selected_ws_id = *selected_ws_id;
+        Callback::from(move |_| {
+            let suggested = if let Some(link) = worksheet.workspace_link.as_ref() {
+                let stem = link
+                    .file_name
+                    .strip_suffix(".sql")
+                    .or_else(|| link.file_name.strip_suffix(".SQL"))
+                    .unwrap_or(&link.file_name);
+                format!("{stem}_copia.sql")
+            } else if worksheet.title.to_lowercase().ends_with(".sql") {
+                worksheet.title.clone()
+            } else {
+                let clean = worksheet.title.trim().to_lowercase().replace(' ', "_");
+                format!("{clean}.sql")
+            };
+            ws_save_filename.set(suggested);
+            if let Some(link) = worksheet.workspace_link.as_ref() {
+                ws_save_target_id.set(Some(link.workspace_id));
+                ws_save_folder_id.set(link.folder_id);
+            } else {
+                if ws_save_target_id.is_none() {
+                    ws_save_target_id.set(selected_ws_id);
+                }
+                ws_save_folder_id.set(None);
+            }
+            ws_save_err.set(None);
+            ws_save_modal_open.set(true);
+        })
+    };
+
+    let trigger_save_workspace_file = {
+        let worksheet = props.worksheet.clone();
+        let saving_ws_file = saving_ws_file.clone();
+        let ws_files_tick = ws_files_tick.clone();
+        let ws_conflict = ws_conflict.clone();
+        let open_save_as_workspace = open_save_as_workspace.clone();
         let on_link = props.on_link_worksheet_to_file.clone();
         let on_notify = props.on_notify.clone();
         Callback::from(move |_| {
@@ -550,19 +596,21 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                 let next_sql = worksheet.sql.clone();
                 let saving_ws_file = saving_ws_file.clone();
                 let ws_files_tick = ws_files_tick.clone();
+                let ws_conflict = ws_conflict.clone();
                 let on_link = on_link.clone();
                 let on_notify = on_notify.clone();
                 spawn_local(async move {
                     saving_ws_file.set(true);
-                    match api::update_workspace_file(
+                    match api::save_workspace_editor_file(
                         link.workspace_id,
                         link.file_id,
                         &link.file_name,
                         &next_sql,
+                        &link.updated_at,
                     )
                     .await
                     {
-                        Ok(updated) => {
+                        Ok(EditorSaveOutcome::Saved(updated)) => {
                             let new_link = WorkspaceFileLink {
                                 workspace_id: updated.workspace_id,
                                 workspace_name: link.workspace_name.clone(),
@@ -579,6 +627,20 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                 updated.name
                             ));
                         }
+                        Ok(EditorSaveOutcome::Conflict {
+                            message,
+                            current_updated_at,
+                        }) => {
+                            ws_conflict.set(Some(EditorSaveConflict {
+                                workspace_id: link.workspace_id,
+                                workspace_name: link.workspace_name.clone(),
+                                file_id: link.file_id,
+                                file_name: link.file_name.clone(),
+                                expected_updated_at: link.updated_at.clone(),
+                                current_updated_at,
+                                message,
+                            }));
+                        }
                         Err(err) => {
                             on_notify.emit(format!("Error al guardar en Workspace: {err}"));
                         }
@@ -586,24 +648,131 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                     saving_ws_file.set(false);
                 });
             } else {
-                let suggested = if worksheet.title.to_lowercase().ends_with(".sql") {
-                    worksheet.title.clone()
-                } else {
-                    let clean = worksheet
-                        .title
-                        .trim()
-                        .to_lowercase()
-                        .replace(' ', "_");
-                    format!("{clean}.sql")
-                };
-                ws_save_filename.set(suggested);
-                if ws_save_target_id.is_none() {
-                    ws_save_target_id.set(selected_ws_id);
-                }
-                ws_save_folder_id.set(None);
-                ws_save_err.set(None);
-                ws_save_modal_open.set(true);
+                open_save_as_workspace.emit(());
             }
+        })
+    };
+
+    let on_conflict_reload = {
+        let ws_conflict = ws_conflict.clone();
+        let resolving_conflict = resolving_conflict.clone();
+        let ws_tab_id = props.worksheet.id.clone();
+        let on_change_sql = props.on_change_sql.clone();
+        let on_link = props.on_link_worksheet_to_file.clone();
+        let ws_files_tick = ws_files_tick.clone();
+        let on_notify = props.on_notify.clone();
+        Callback::from(move |_| {
+            let Some(conf) = (*ws_conflict).clone() else {
+                return;
+            };
+            let ws_conflict = ws_conflict.clone();
+            let resolving_conflict = resolving_conflict.clone();
+            let ws_tab_id = ws_tab_id.clone();
+            let on_change_sql = on_change_sql.clone();
+            let on_link = on_link.clone();
+            let ws_files_tick = ws_files_tick.clone();
+            let on_notify = on_notify.clone();
+            spawn_local(async move {
+                resolving_conflict.set(true);
+                match api::get_workspace_file(conf.workspace_id, conf.file_id).await {
+                    Ok(fresh) => {
+                        on_change_sql.emit(fresh.content.clone());
+                        on_link.emit((
+                            ws_tab_id,
+                            WorkspaceFileLink {
+                                workspace_id: fresh.workspace_id,
+                                workspace_name: conf.workspace_name.clone(),
+                                folder_id: fresh.folder_id,
+                                file_id: fresh.id,
+                                file_name: fresh.name.clone(),
+                                created_at: fresh.created_at.clone(),
+                                updated_at: fresh.updated_at.clone(),
+                            },
+                        ));
+                        ws_files_tick.set(ws_files_tick.wrapping_add(1));
+                        ws_conflict.set(None);
+                        on_notify.emit(format!(
+                            "Archivo '{}' recargado desde SQLite.",
+                            fresh.name
+                        ));
+                    }
+                    Err(err) => on_notify.emit(format!("Error al recargar archivo: {err}")),
+                }
+                resolving_conflict.set(false);
+            });
+        })
+    };
+
+    let on_conflict_overwrite = {
+        let ws_conflict = ws_conflict.clone();
+        let resolving_conflict = resolving_conflict.clone();
+        let ws_tab_id = props.worksheet.id.clone();
+        let next_sql = props.worksheet.sql.clone();
+        let on_link = props.on_link_worksheet_to_file.clone();
+        let ws_files_tick = ws_files_tick.clone();
+        let on_notify = props.on_notify.clone();
+        Callback::from(move |_| {
+            let Some(conf) = (*ws_conflict).clone() else {
+                return;
+            };
+            let ws_conflict = ws_conflict.clone();
+            let resolving_conflict = resolving_conflict.clone();
+            let ws_tab_id = ws_tab_id.clone();
+            let next_sql = next_sql.clone();
+            let on_link = on_link.clone();
+            let ws_files_tick = ws_files_tick.clone();
+            let on_notify = on_notify.clone();
+            spawn_local(async move {
+                resolving_conflict.set(true);
+                let expected = if conf.current_updated_at.trim().is_empty() {
+                    conf.expected_updated_at.clone()
+                } else {
+                    conf.current_updated_at.clone()
+                };
+                match api::save_workspace_editor_file(
+                    conf.workspace_id,
+                    conf.file_id,
+                    &conf.file_name,
+                    &next_sql,
+                    &expected,
+                )
+                .await
+                {
+                    Ok(EditorSaveOutcome::Saved(updated)) => {
+                        on_link.emit((
+                            ws_tab_id,
+                            WorkspaceFileLink {
+                                workspace_id: updated.workspace_id,
+                                workspace_name: conf.workspace_name.clone(),
+                                folder_id: updated.folder_id,
+                                file_id: updated.id,
+                                file_name: updated.name.clone(),
+                                created_at: updated.created_at.clone(),
+                                updated_at: updated.updated_at.clone(),
+                            },
+                        ));
+                        ws_files_tick.set(ws_files_tick.wrapping_add(1));
+                        ws_conflict.set(None);
+                        on_notify.emit(format!(
+                            "Archivo '{}' sobrescrito en Workspace.",
+                            updated.name
+                        ));
+                    }
+                    Ok(EditorSaveOutcome::Conflict {
+                        message,
+                        current_updated_at,
+                    }) => {
+                        ws_conflict.set(Some(EditorSaveConflict {
+                            expected_updated_at: expected,
+                            current_updated_at,
+                            message,
+                            ..conf
+                        }));
+                    }
+                    Err(err) => on_notify.emit(format!("Error al sobrescribir: {err}")),
+                }
+                resolving_conflict.set(false);
+            });
         })
     };
 
@@ -661,15 +830,15 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                     None => api::create_workspace(&new_ws_name, "").await,
                 };
                 match target_ws {
-                    Ok(ws) => match api::create_workspace_file(ws.id, &file_name, &sql_text).await {
-                        Ok(created) => {
-                            let final_file = if let Some(fid) = dest_folder_opt {
-                                api::move_workspace_file(ws.id, created.id, Some(fid))
-                                    .await
-                                    .unwrap_or(created)
-                            } else {
-                                created
-                            };
+                    Ok(ws) => match api::create_workspace_file(
+                        ws.id,
+                        &file_name,
+                        &sql_text,
+                        dest_folder_opt,
+                    )
+                    .await
+                    {
+                        Ok(final_file) => {
                             let link = WorkspaceFileLink {
                                 workspace_id: ws.id,
                                 workspace_name: ws.name.clone(),
@@ -1409,7 +1578,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                             disabled={*saving_ws_file}
                             onclick={trigger_save_workspace_file.reform(|_| ())}
                             title={if props.worksheet.workspace_link.is_some() {
-                                "Guardar cambios en el archivo SQL del Workspace (Ctrl+S)"
+                                "Guardar cambios sobre el archivo original con control de revisión (Ctrl+S)"
                             } else {
                                 "Guardar esta consulta como archivo .sql en un Workspace (Ctrl+S)"
                             }}
@@ -1425,6 +1594,20 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                 } }
                             </span>
                         </button>
+
+                        { if props.worksheet.workspace_link.is_some() {
+                            html! {
+                                <button
+                                    class="btn btn-sm"
+                                    disabled={*saving_ws_file}
+                                    onclick={open_save_as_workspace.reform(|_| ())}
+                                    title="Guardar como un archivo SQL nuevo en cualquier carpeta"
+                                >
+                                    { icon_copy(12) }
+                                    <span>{ "Guardar como" }</span>
+                                </button>
+                            }
+                        } else { html! {} } }
 
                         <button
                             class="btn btn-sm"
@@ -2008,6 +2191,85 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                }
+            } else { html! {} } }
+
+            { if let Some(conf) = (*ws_conflict).as_ref() {
+                html! {
+                    <div
+                        class="modal-backdrop"
+                        onclick={{
+                            let ws_conflict = ws_conflict.clone();
+                            Callback::from(move |_| ws_conflict.set(None))
+                        }}
+                    >
+                        <div
+                            class="modal-card"
+                            style="width: 500px;"
+                            onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                        >
+                            <div class="row-between">
+                                <span class="card-title" style="font-size: 14px;">
+                                    { icon_alert(15) }
+                                    <span>{ format!("Conflicto de edición en '{}'", conf.file_name) }</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    class="icon-btn"
+                                    onclick={{
+                                        let ws_conflict = ws_conflict.clone();
+                                        Callback::from(move |_| ws_conflict.set(None))
+                                    }}
+                                >
+                                    { icon_close(14) }
+                                </button>
+                            </div>
+
+                            <div class="alert alert-warn">
+                                { icon_alert(15) }
+                                <div>{ &conf.message }</div>
+                            </div>
+
+                            <div class="stack muted mono" style="gap: 4px; font-size: 11.5px;">
+                                <span>{ format!("Revisión abierta en tu pestaña: {}", conf.expected_updated_at) }</span>
+                                <span>{ format!("Revisión actual en SQLite:      {}", conf.current_updated_at) }</span>
+                            </div>
+
+                            <div class="row-wrap" style="justify-content: flex-end; gap: 8px;">
+                                <button
+                                    type="button"
+                                    class="btn"
+                                    disabled={*resolving_conflict}
+                                    onclick={{
+                                        let ws_conflict = ws_conflict.clone();
+                                        let open_save_as_workspace = open_save_as_workspace.clone();
+                                        Callback::from(move |_| {
+                                            ws_conflict.set(None);
+                                            open_save_as_workspace.emit(());
+                                        })
+                                    }}
+                                >
+                                    { "Guardar como nuevo…" }
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn"
+                                    disabled={*resolving_conflict}
+                                    onclick={on_conflict_reload}
+                                >
+                                    { "Recargar del servidor" }
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn btn-primary"
+                                    disabled={*resolving_conflict}
+                                    onclick={on_conflict_overwrite}
+                                >
+                                    { if *resolving_conflict { "Aplicando…" } else { "Sobrescribir" } }
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 }
             } else { html! {} } }

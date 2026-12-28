@@ -271,6 +271,15 @@ pub struct WorkspaceFolderListResponse {
     pub items: Vec<WorkspaceFolderRecord>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum EditorSaveOutcome {
+    Saved(WorkspaceFileRecord),
+    Conflict {
+        message: String,
+        current_updated_at: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceFileLink {
     pub workspace_id: i64,

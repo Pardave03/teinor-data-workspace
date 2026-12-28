@@ -557,15 +557,8 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
             spawn_local(async move {
                 creating_file.set(true);
                 create_file_err.set(None);
-                match api::create_workspace_file(ws_id, &clean_name, &content).await {
-                    Ok(created) => {
-                        let final_file = if let Some(fid) = dest_folder {
-                            api::move_workspace_file(ws_id, created.id, Some(fid))
-                                .await
-                                .unwrap_or(created)
-                        } else {
-                            created
-                        };
+                match api::create_workspace_file(ws_id, &clean_name, &content, dest_folder).await {
+                    Ok(final_file) => {
                         edit_name.set(final_file.name.clone());
                         edit_content.set(final_file.content.clone());
                         selected_file.set(Some(final_file.clone()));
