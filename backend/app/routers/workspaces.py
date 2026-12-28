@@ -8,6 +8,7 @@ from app.models.workspace import (
     WorkspaceFileMove,
     WorkspaceFileResponse,
     WorkspaceFileUpdate,
+    WorkspaceEditorSave,
     WorkspaceFolderCreate,
     WorkspaceFolderListResponse,
     WorkspaceFolderMove,
@@ -43,7 +44,9 @@ def list_workspace_files(workspace_id: int):
 
 @router.post("/{workspace_id}/files", response_model=WorkspaceFileResponse, status_code=status.HTTP_201_CREATED)
 def create_workspace_file(workspace_id: int, payload: WorkspaceFileCreate):
-    return workspace_service.create_workspace_file(workspace_id, payload.name, payload.content)
+    return workspace_service.create_workspace_file(
+        workspace_id, payload.name, payload.content, payload.folder_id
+    )
 
 
 @router.get("/{workspace_id}/files/{file_id}", response_model=WorkspaceFileResponse)
@@ -53,7 +56,19 @@ def get_workspace_file(workspace_id: int, file_id: int):
 
 @router.put("/{workspace_id}/files/{file_id}", response_model=WorkspaceFileResponse)
 def update_workspace_file(workspace_id: int, file_id: int, payload: WorkspaceFileUpdate):
-    return workspace_service.update_workspace_file(workspace_id, file_id, payload.name, payload.content)
+    return workspace_service.update_workspace_file(
+        workspace_id, file_id, payload.name, payload.content
+    )
+
+
+@router.put(
+    "/{workspace_id}/files/{file_id}/editor-save",
+    response_model=WorkspaceFileResponse,
+)
+def save_workspace_editor_file(workspace_id: int, file_id: int, payload: WorkspaceEditorSave):
+    return workspace_service.save_workspace_editor_file(
+        workspace_id, file_id, payload.content, payload.expected_updated_at
+    )
 
 
 @router.delete("/{workspace_id}/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

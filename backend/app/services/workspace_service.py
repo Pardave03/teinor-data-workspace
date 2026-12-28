@@ -9,6 +9,11 @@ WORKSPACE_FIELDS = "id,name,description,created_at,updated_at"
 FILE_FIELDS = "id,workspace_id,folder_id,name,content,created_at,updated_at"
 FILE_SUMMARY_FIELDS = "id,workspace_id,folder_id,name,created_at,updated_at"
 FOLDER_FIELDS = "id,workspace_id,parent_folder_id,name,created_at,updated_at"
+NEXT_UPDATED_AT_SQL = """CASE
+    WHEN strftime('%Y-%m-%d %H:%M:%f','now') > updated_at
+    THEN strftime('%Y-%m-%d %H:%M:%f','now')
+    ELSE strftime('%Y-%m-%d %H:%M:%f',julianday(updated_at) + 1.0/86400000.0)
+END"""
 
 
 def _workspace_or_404(conn: sqlite3.Connection, workspace_id: int) -> sqlite3.Row:
@@ -87,14 +92,17 @@ def list_workspace_files(workspace_id: int) -> dict:
     return {"items": [dict(row) for row in rows]}
 
 
-def create_workspace_file(workspace_id: int, name: str, content: str = "") -> dict:
+def create_workspace_file(
+    workspace_id: int, name: str, content: str = "", folder_id: Optional[int] = None
+) -> dict:
     with get_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         _workspace_or_404(conn, workspace_id)
+        _validate_parent_folder(conn, workspace_id, folder_id)
         try:
             cursor = conn.execute(
-                "INSERT INTO workspace_files(workspace_id,name,content) VALUES(?,?,?)",
-                (workspace_id, name, content),
+                "INSERT INTO workspace_files(workspace_id,folder_id,name,content) VALUES(?,?,?,?)",
+                (workspace_id, folder_id, name, content),
             )
         except sqlite3.IntegrityError as exc:
             if "unique constraint failed" in str(exc).lower():
@@ -116,13 +124,36 @@ def update_workspace_file(workspace_id: int, file_id: int, name: str, content: s
         _file_or_404(conn, workspace_id, file_id)
         try:
             conn.execute(
-                "UPDATE workspace_files SET name=?,content=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') WHERE workspace_id=? AND id=?",
+                f"UPDATE workspace_files SET name=?,content=?,updated_at={NEXT_UPDATED_AT_SQL} WHERE workspace_id=? AND id=?",
                 (name, content, workspace_id, file_id),
             )
         except sqlite3.IntegrityError as exc:
             if "unique constraint failed" in str(exc).lower():
                 raise HTTPException(status_code=409, detail="Ya existe un archivo con ese nombre en el Workspace.") from exc
             raise HTTPException(status_code=400, detail="Los datos del archivo no cumplen las restricciones.") from exc
+        return dict(_file_or_404(conn, workspace_id, file_id))
+
+
+def save_workspace_editor_file(
+    workspace_id: int, file_id: int, content: str, expected_updated_at: str
+) -> dict:
+    """Save editor text only if the opened file has not changed since it was read."""
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = _file_or_404(conn, workspace_id, file_id)
+        if current["updated_at"] != expected_updated_at:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "El archivo cambió desde que se abrió. Recárgalo antes de guardar.",
+                    "current_updated_at": current["updated_at"],
+                },
+            )
+        conn.execute(
+            f"UPDATE workspace_files SET content=?,updated_at={NEXT_UPDATED_AT_SQL} "
+            "WHERE workspace_id=? AND id=? AND updated_at=?",
+            (content, workspace_id, file_id, expected_updated_at),
+        )
         return dict(_file_or_404(conn, workspace_id, file_id))
 
 
@@ -211,7 +242,7 @@ def rename_workspace_folder(workspace_id: int, folder_id: int, name: str) -> dic
         _folder_or_404(conn, workspace_id, folder_id)
         try:
             conn.execute(
-                "UPDATE workspace_folders SET name=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') "
+                f"UPDATE workspace_folders SET name=?,updated_at={NEXT_UPDATED_AT_SQL} "
                 "WHERE workspace_id=? AND id=?",
                 (name, workspace_id, folder_id),
             )
@@ -247,7 +278,7 @@ def move_workspace_folder(
                 raise HTTPException(status_code=409, detail="No se puede mover una carpeta dentro de su descendencia.")
         try:
             conn.execute(
-                "UPDATE workspace_folders SET parent_folder_id=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') "
+                f"UPDATE workspace_folders SET parent_folder_id=?,updated_at={NEXT_UPDATED_AT_SQL} "
                 "WHERE workspace_id=? AND id=?",
                 (parent_folder_id, workspace_id, folder_id),
             )

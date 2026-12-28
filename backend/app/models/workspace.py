@@ -31,6 +31,7 @@ class WorkspaceListResponse(BaseModel):
 class WorkspaceFileCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     content: str = Field(default="", max_length=2_000_000)
+    folder_id: Optional[int] = Field(default=None, ge=1)
 
     @field_validator("name")
     @classmethod
@@ -41,8 +42,30 @@ class WorkspaceFileCreate(BaseModel):
         return value
 
 
-class WorkspaceFileUpdate(WorkspaceFileCreate):
-    pass
+class WorkspaceFileUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    content: str = Field(default="", max_length=2_000_000)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("El nombre del archivo no puede estar vacío.")
+        return value
+
+
+class WorkspaceEditorSave(BaseModel):
+    content: str = Field(max_length=2_000_000)
+    expected_updated_at: str = Field(min_length=1, max_length=40)
+
+    @field_validator("expected_updated_at")
+    @classmethod
+    def validate_expected_updated_at(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("expected_updated_at no puede estar vacío.")
+        return value
 
 
 class WorkspaceFileResponse(BaseModel):

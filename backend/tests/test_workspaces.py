@@ -33,8 +33,10 @@ from app.services.workspace_service import (
     move_workspace_file,
     move_workspace_folder,
     rename_workspace_folder,
+    save_workspace_editor_file,
     update_workspace_file as update_workspace_file_service,
 )
+from app.services.query_service import execute_readonly_query
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -197,6 +199,108 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("/api/workspaces/{workspace_id}/files/{file_id}/duplicate", paths)
         self.assertIn("/api/workspaces/{workspace_id}/folders/{folder_id}/move", paths)
         self.assertIn("/api/workspaces/{workspace_id}/files/{file_id}/move", paths)
+        self.assertIn("/api/workspaces/{workspace_id}/files/{file_id}/editor-save", paths)
+
+    def test_editor_open_and_save_keep_file_identity_and_folder(self):
+        workspace = create_workspace(WorkspaceCreate(name="Editor"))
+        folder = create_workspace_folder(workspace["id"], "queries")
+        file = create_workspace_file(
+            workspace["id"],
+            WorkspaceFileCreate(name="draft.sql", content="SELECT 1;", folder_id=folder["id"]),
+        )
+        opened = get_workspace_file(workspace["id"], file["id"])
+        self.assertEqual(
+            {key: opened[key] for key in ("id", "name", "content", "workspace_id", "folder_id", "created_at", "updated_at")},
+            {key: file[key] for key in ("id", "name", "content", "workspace_id", "folder_id", "created_at", "updated_at")},
+        )
+        saved = save_workspace_editor_file(
+            workspace["id"], file["id"], "SELECT 2;", opened["updated_at"]
+        )
+        self.assertEqual(saved["id"], file["id"])
+        self.assertEqual(saved["workspace_id"], workspace["id"])
+        self.assertEqual(saved["folder_id"], folder["id"])
+        self.assertEqual(saved["content"], "SELECT 2;")
+        self.assertNotEqual(saved["updated_at"], opened["updated_at"])
+
+    def test_editor_save_rejects_stale_file_revision(self):
+        workspace = create_workspace(WorkspaceCreate(name="Concurrent editor"))
+        file = create_workspace_file(
+            workspace["id"], WorkspaceFileCreate(name="shared.sql", content="SELECT 1;")
+        )
+        tab_a = get_workspace_file(workspace["id"], file["id"])
+        tab_b = get_workspace_file(workspace["id"], file["id"])
+        first_save = save_workspace_editor_file(
+            workspace["id"], file["id"], "SELECT 2;", tab_a["updated_at"]
+        )
+        with self.assertRaises(HTTPException) as error:
+            save_workspace_editor_file(
+                workspace["id"], file["id"], "SELECT 3;", tab_b["updated_at"]
+            )
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(error.exception.detail["current_updated_at"], first_save["updated_at"])
+        self.assertEqual(get_workspace_file(workspace["id"], file["id"])["content"], "SELECT 2;")
+
+    def test_editor_revision_advances_monotonically_even_if_clock_does_not(self):
+        workspace = create_workspace(WorkspaceCreate(name="Monotonic revision"))
+        file = create_workspace_file(
+            workspace["id"], WorkspaceFileCreate(name="revision.sql", content="SELECT 1;")
+        )
+        with db.get_connection() as conn:
+            conn.execute(
+                "UPDATE workspace_files SET updated_at='2999-12-31 23:59:59.999' WHERE id=?",
+                (file["id"],),
+            )
+        current = get_workspace_file(workspace["id"], file["id"])
+        first = save_workspace_editor_file(
+            workspace["id"], file["id"], "SELECT 2;", current["updated_at"]
+        )
+        second = save_workspace_editor_file(
+            workspace["id"], file["id"], "SELECT 3;", first["updated_at"]
+        )
+        self.assertGreater(first["updated_at"], current["updated_at"])
+        self.assertGreater(second["updated_at"], first["updated_at"])
+
+    def test_save_as_supports_folder_and_root_and_rejects_duplicate_names(self):
+        workspace = create_workspace(WorkspaceCreate(name="Save as"))
+        folder = create_workspace_folder(workspace["id"], "saved")
+        nested = create_workspace_file(
+            workspace["id"],
+            WorkspaceFileCreate(name="nested.sql", content="SELECT 1;", folder_id=folder["id"]),
+        )
+        root = create_workspace_file(
+            workspace["id"], WorkspaceFileCreate(name="root.sql", content="SELECT 2;", folder_id=None)
+        )
+        self.assertEqual(nested["folder_id"], folder["id"])
+        self.assertIsNone(root["folder_id"])
+        with self.assertRaises(HTTPException) as error:
+            create_workspace_file(
+                workspace["id"], WorkspaceFileCreate(name="ROOT.SQL", content="SELECT 3;")
+            )
+        self.assertEqual(error.exception.status_code, 409)
+
+    def test_editor_open_and_save_do_not_execute_sql_but_explicit_run_uses_query_service(self):
+        workspace = create_workspace(WorkspaceCreate(name="Execution boundary"))
+        file = create_workspace_file(
+            workspace["id"],
+            WorkspaceFileCreate(name="read_only.sql", content="SELECT 41 + 1 AS answer;"),
+        )
+        opened = get_workspace_file(workspace["id"], file["id"])
+        saved = save_workspace_editor_file(
+            workspace["id"], file["id"], opened["content"], opened["updated_at"]
+        )
+        with db.get_connection(readonly=True) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM query_history").fetchone()[0], 0)
+        result = execute_readonly_query(saved["content"])
+        self.assertEqual(result["rows"], [[42]])
+        with self.assertRaises(HTTPException) as error:
+            execute_readonly_query("CREATE TABLE should_not_run (id INTEGER)")
+        self.assertEqual(error.exception.status_code, 400)
+        with db.get_connection(readonly=True) as conn:
+            history = conn.execute("SELECT status,query_text FROM query_history ORDER BY id").fetchall()
+            self.assertEqual([row["status"] for row in history], ["Success", "Failed"])
+            self.assertIsNone(conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='should_not_run'"
+            ).fetchone())
 
     def test_create_list_details_and_nested_folders(self):
         workspace = create_workspace(WorkspaceCreate(name="Folders"))

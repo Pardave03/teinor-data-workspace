@@ -208,7 +208,7 @@ Crea un archivo en la raíz del Workspace y devuelve `201 Created` con su ID, Wo
 ```
 
 ### `GET /api/workspaces/{workspace_id}/files/{file_id}`
-Obtiene el archivo completo. Si no existe o pertenece a otro Workspace responde `404`.
+Obtiene el archivo completo, incluyendo `id`, nombre, contenido, Workspace, `folder_id`, `created_at` y `updated_at`. El SQL Editor puede usar esta respuesta para abrir el archivo y conservar `id` + `updated_at` como referencia de pestaña/revisión. Si no existe o pertenece a otro Workspace responde `404`.
 
 ### `PUT /api/workspaces/{workspace_id}/files/{file_id}`
 Reemplaza el nombre y el contenido, preserva `created_at` y actualiza `updated_at`.
@@ -216,6 +216,24 @@ Reemplaza el nombre y el contenido, preserva `created_at` y actualiza `updated_a
 ```json
 {"name":"ventas_resumen.sql","content":"SELECT COUNT(*) FROM ventas;"}
 ```
+
+### `PUT /api/workspaces/{workspace_id}/files/{file_id}/editor-save`
+Guarda el contenido de una pestaña que se abrió desde Workspace. El editor debe enviar el `updated_at` recibido al abrir. La operación conserva el ID, nombre, Workspace y carpeta; actualiza el contenido y la fecha de modificación.
+
+```json
+{"content":"SELECT COUNT(*) FROM ventas;","expected_updated_at":"2026-12-28 10:15:00"}
+```
+
+Devuelve el archivo actualizado con el mismo `id`. Si otra sesión lo guardó primero, responde `409 Conflict` con la fecha vigente; el cliente debe ofrecer recargar o resolver el conflicto antes de guardar otra vez. Una referencia cruzada o un ID inexistente responde `404`.
+
+### Guardar como nuevo archivo
+No requiere un endpoint adicional. `POST /api/workspaces/{workspace_id}/files` acepta `folder_id` opcional además de nombre y contenido. Omitirlo o enviarlo como `null` guarda en la raíz; un ID de carpeta guarda en esa carpeta. Devuelve `201 Created` con la identidad y ubicación del archivo. Nombres repetidos en el Workspace responden `409`.
+
+```json
+{"name":"ventas_copia.sql","content":"SELECT * FROM ventas;","folder_id":12}
+```
+
+En una consulta nueva, el frontend mantiene la pestaña sin `file_id`; al abrir un archivo, mantiene el `id` y el último `updated_at`. Guardar el contenido o usar “Guardar como” no ejecuta SQL. La ejecución explícita continúa en `POST /api/query/execute`; sus resultados y errores se registran en `query_history`.
 
 ### `DELETE /api/workspaces/{workspace_id}/files/{file_id}`
 Elimina el archivo y responde `204 No Content`. El borrado en cascada elimina los archivos si se elimina directamente un Workspace.
