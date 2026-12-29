@@ -438,11 +438,7 @@ fn app() -> Html {
             NavSection::Databases => {
                 explorer_tab.set(ExplorerTab::Databases);
                 panel_open.set(true);
-                if let Some((s, t)) = (*selected_db_table).clone() {
-                    open_tab.emit(AppTab::Table(s, t));
-                } else {
-                    open_tab.emit(AppTab::Table("bronze".to_string(), "Catalog".to_string()));
-                }
+                open_tab.emit(AppTab::Databases);
             }
             NavSection::Upload => open_tab.emit(AppTab::Upload),
             NavSection::History => open_tab.emit(AppTab::History),
@@ -630,10 +626,10 @@ fn app() -> Html {
                                     on_navigate_upload={open_tab.reform(|_| AppTab::Upload)}
                                 />
                             },
-                            AppTab::Table(_, _) => {
+                            AppTab::Databases | AppTab::Table(_, _) => {
                                 let sel = match &*active_tab {
-                                    AppTab::Table(s, t) if t != "Catalog" => Some((s.clone(), t.clone())),
-                                    _ => (*selected_db_table).clone(),
+                                    AppTab::Table(s, t) => Some((s.clone(), t.clone())),
+                                    _ => None,
                                 };
                                 html! {
                                     <DatabasesPage
@@ -647,6 +643,8 @@ fn app() -> Html {
                                                 selected_db_table.set(next.clone());
                                                 if let Some((s, t)) = next {
                                                     open_tab.emit(AppTab::Table(s, t));
+                                                } else {
+                                                    open_tab.emit(AppTab::Databases);
                                                 }
                                             })
                                         }}

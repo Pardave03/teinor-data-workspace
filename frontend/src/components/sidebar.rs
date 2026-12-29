@@ -609,13 +609,15 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                             <div class="rail-flyout" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
                                 <div class="rail-flyout-hd">{ "Datos" }</div>
                                 <div
-                                    class={if props.panel_open && props.explorer_tab == ExplorerTab::Databases { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    class={if props.active_nav == NavSection::Databases { "rail-flyout-item on" } else { "rail-flyout-item" }}
                                     onclick={{
                                         let on_set_panel = props.on_set_panel.clone();
+                                        let on_open_tab = props.on_open_tab.clone();
                                         let rail_menu = rail_menu.clone();
                                         Callback::from(move |_| {
                                             rail_menu.set(None);
                                             on_set_panel.emit((true, ExplorerTab::Databases));
+                                            on_open_tab.emit(AppTab::Databases);
                                         })
                                     }}
                                 >
@@ -1120,6 +1122,15 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                 // Databases tab (real db_tree: bronze / silver / gold)
                                 html! {
                                     <>
+                                        <button
+                                            class="panel-add-btn"
+                                            style="margin-bottom: 8px;"
+                                            onclick={props.on_open_tab.reform(|_| AppTab::Databases)}
+                                        >
+                                            { icon_database(13) }
+                                            <span>{ "Ver catálogo / Crear tabla" }</span>
+                                        </button>
+
                                         <div
                                             class="tr"
                                             onclick={{

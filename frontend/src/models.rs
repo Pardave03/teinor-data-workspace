@@ -435,6 +435,7 @@ pub enum ExplorerTab {
 pub enum AppTab {
     Home,
     Worksheet(String),
+    Databases,
     Table(String, String),
     History,
     SavedQueries,
@@ -450,6 +451,7 @@ impl AppTab {
         match self {
             AppTab::Home => "home".to_string(),
             AppTab::Worksheet(id) => format!("ws:{id}"),
+            AppTab::Databases => "databases".to_string(),
             AppTab::Table(schema, table) => format!("tbl:{schema}.{table}"),
             AppTab::History => "history".to_string(),
             AppTab::SavedQueries => "saved".to_string(),
@@ -465,7 +467,7 @@ impl AppTab {
         match self {
             AppTab::Home => NavSection::Home,
             AppTab::Worksheet(_) => NavSection::Worksheets,
-            AppTab::Table(_, _) => NavSection::Databases,
+            AppTab::Databases | AppTab::Table(_, _) => NavSection::Databases,
             AppTab::History => NavSection::History,
             AppTab::SavedQueries => NavSection::SavedQueries,
             AppTab::Templates => NavSection::Templates,

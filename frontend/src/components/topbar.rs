@@ -2,8 +2,8 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::icons::{
-    icon_bars, icon_bookmark, icon_clock, icon_close, icon_flow, icon_focus, icon_folder,
-    icon_home, icon_plus, icon_refresh, icon_table, icon_upload,
+    icon_bars, icon_bookmark, icon_clock, icon_close, icon_database, icon_flow, icon_focus,
+    icon_folder, icon_home, icon_plus, icon_refresh, icon_table, icon_upload,
 };
 use crate::models::{AppTab, WorksheetTab};
 
@@ -84,6 +84,11 @@ pub fn topbar(props: &TopbarProps) -> Html {
                         ),
                         AppTab::Workspaces => (
                             html! { <>{ icon_folder(14) }<span>{ "Workspaces" }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::Databases => (
+                            html! { <>{ icon_database(14) }<span>{ "Bases de datos" }</span></> },
                             true,
                             None,
                         ),
