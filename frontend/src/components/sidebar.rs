@@ -155,6 +155,7 @@ fn render_panel_branch(ctx: &PanelTreeCtx<'_>, parent_id: Option<i64>, depth: us
 #[function_component(Sidebar)]
 pub fn sidebar(props: &SidebarProps) -> Html {
     let menu = use_state(|| None::<&'static str>); // "ws" | "add" | "more"
+    let rail_menu = use_state(|| None::<&'static str>); // "workspaces" | "data"
     let search_q = use_state(String::new);
     let sort_asc = use_state(|| true);
 
@@ -386,16 +387,44 @@ pub fn sidebar(props: &SidebarProps) -> Html {
         }
     };
 
-    let ws_active = props.panel_open && props.explorer_tab == ExplorerTab::Workspaces;
-    let db_active = props.panel_open && props.explorer_tab == ExplorerTab::Databases;
+    let ws_group_active = (props.panel_open && props.explorer_tab == ExplorerTab::Workspaces)
+        || matches!(
+            props.active_nav,
+            NavSection::Workspaces
+                | NavSection::SavedQueries
+                | NavSection::Dashboards
+                | NavSection::Templates
+        );
+    let data_group_active = (props.panel_open && props.explorer_tab == ExplorerTab::Databases)
+        || matches!(
+            props.active_nav,
+            NavSection::Databases | NavSection::Upload | NavSection::Pipelines
+        );
 
     html! {
         <>
+            { if rail_menu.is_some() {
+                let rail_menu_c = rail_menu.clone();
+                html! {
+                    <div
+                        class="popover-backdrop"
+                        onclick={Callback::from(move |_| rail_menu_c.set(None))}
+                    />
+                }
+            } else { html! {} } }
+
             <nav class="rail" aria-label="Navegación principal">
                 <button
                     class="mk"
                     title="TEINOR DATA WORKSPACE — Inicio"
-                    onclick={props.on_open_tab.reform(|_| AppTab::Home)}
+                    onclick={{
+                        let cb = props.on_open_tab.clone();
+                        let rail_menu = rail_menu.clone();
+                        Callback::from(move |_| {
+                            rail_menu.set(None);
+                            cb.emit(AppTab::Home);
+                        })
+                    }}
                 >
                     { "T" }
                 </button>
@@ -407,10 +436,12 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                     {
                         let on_set_panel = props.on_set_panel.clone();
                         let on_toggle_search = props.on_toggle_search.clone();
+                        let rail_menu = rail_menu.clone();
                         let panel_open = props.panel_open;
                         let explorer_tab = props.explorer_tab;
                         let search_open = props.search_open;
                         Callback::from(move |_| {
+                            rail_menu.set(None);
                             if !panel_open {
                                 on_set_panel.emit((true, explorer_tab));
                                 if !search_open {
@@ -427,71 +458,234 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                     "Query History",
                     props.active_nav == NavSection::History,
                     icon_clock(16),
-                    props.on_open_tab.reform(|_| AppTab::History),
-                ) }
-
-                { rail_btn(
-                    "Workspaces",
-                    ws_active,
-                    icon_panel_left(16),
                     {
-                        let on_set_panel = props.on_set_panel.clone();
-                        let on_toggle_panel = props.on_toggle_panel.clone();
-                        let active = ws_active;
+                        let cb = props.on_open_tab.clone();
+                        let rail_menu = rail_menu.clone();
                         Callback::from(move |_| {
-                            if active {
-                                on_toggle_panel.emit(());
-                            } else {
-                                on_set_panel.emit((true, ExplorerTab::Workspaces));
-                            }
+                            rail_menu.set(None);
+                            cb.emit(AppTab::History);
                         })
                     },
                 ) }
 
-                { rail_btn(
-                    "Databases",
-                    db_active,
-                    icon_database(16),
-                    {
-                        let on_set_panel = props.on_set_panel.clone();
-                        let on_toggle_panel = props.on_toggle_panel.clone();
-                        let active = db_active;
-                        Callback::from(move |_| {
-                            if active {
-                                on_toggle_panel.emit(());
-                            } else {
-                                on_set_panel.emit((true, ExplorerTab::Databases));
-                            }
-                        })
-                    },
-                ) }
+                <div class="rel">
+                    { rail_btn(
+                        "Workspaces (submenú)",
+                        ws_group_active || *rail_menu == Some("workspaces"),
+                        icon_panel_left(16),
+                        {
+                            let rail_menu = rail_menu.clone();
+                            Callback::from(move |e: MouseEvent| {
+                                e.stop_propagation();
+                                rail_menu.set(if *rail_menu == Some("workspaces") {
+                                    None
+                                } else {
+                                    Some("workspaces")
+                                });
+                            })
+                        },
+                    ) }
+                    { if *rail_menu == Some("workspaces") {
+                        html! {
+                            <div class="rail-flyout" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
+                                <div class="rail-flyout-hd">{ "Workspaces" }</div>
+                                <div
+                                    class={if props.panel_open && props.explorer_tab == ExplorerTab::Workspaces { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let on_set_panel = props.on_set_panel.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            on_set_panel.emit((true, ExplorerTab::Workspaces));
+                                        })
+                                    }}
+                                >
+                                    { icon_panel_left(14) }
+                                    <span>{ "Workspaces" }</span>
+                                </div>
+                                <div
+                                    class={if props.active_nav == NavSection::SavedQueries { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let cb = props.on_open_tab.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            cb.emit(AppTab::SavedQueries);
+                                        })
+                                    }}
+                                >
+                                    { icon_bookmark(14) }
+                                    <span>{ "Saved Queries" }</span>
+                                </div>
+                                <div
+                                    class={if props.active_nav == NavSection::Dashboards { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let cb = props.on_open_tab.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            cb.emit(AppTab::Dashboards);
+                                        })
+                                    }}
+                                >
+                                    { icon_bars(14) }
+                                    <span>{ "Dashboards" }</span>
+                                </div>
+                                <div
+                                    class={if props.active_nav == NavSection::Templates { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let cb = props.on_open_tab.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            cb.emit(AppTab::Templates);
+                                        })
+                                    }}
+                                >
+                                    { icon_folder(14) }
+                                    <span>{ "Templates" }</span>
+                                </div>
+                                <div class="pop-sep" />
+                                <div
+                                    class={if props.active_nav == NavSection::Workspaces { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let cb = props.on_open_tab.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            cb.emit(AppTab::Workspaces);
+                                        })
+                                    }}
+                                >
+                                    <span>{ "Administrar Workspaces" }</span>
+                                </div>
+                            </div>
+                        }
+                    } else { html! {} } }
+                </div>
+
+                <div class="rel">
+                    { rail_btn(
+                        "Data (submenú)",
+                        data_group_active || *rail_menu == Some("data"),
+                        icon_database(16),
+                        {
+                            let rail_menu = rail_menu.clone();
+                            Callback::from(move |e: MouseEvent| {
+                                e.stop_propagation();
+                                rail_menu.set(if *rail_menu == Some("data") {
+                                    None
+                                } else {
+                                    Some("data")
+                                });
+                            })
+                        },
+                    ) }
+                    { if *rail_menu == Some("data") {
+                        html! {
+                            <div class="rail-flyout" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
+                                <div class="rail-flyout-hd">{ "Data" }</div>
+                                <div
+                                    class={if props.panel_open && props.explorer_tab == ExplorerTab::Databases { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let on_set_panel = props.on_set_panel.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            on_set_panel.emit((true, ExplorerTab::Databases));
+                                        })
+                                    }}
+                                >
+                                    { icon_database(14) }
+                                    <span>{ "Databases" }</span>
+                                </div>
+                                <div
+                                    class={if props.active_nav == NavSection::Upload { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let cb = props.on_open_tab.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            cb.emit(AppTab::Upload);
+                                        })
+                                    }}
+                                >
+                                    { icon_upload(14) }
+                                    <span>{ "Upload data (CSV)" }</span>
+                                </div>
+                                <div
+                                    class={if props.active_nav == NavSection::Pipelines { "rail-flyout-item on" } else { "rail-flyout-item" }}
+                                    onclick={{
+                                        let cb = props.on_open_tab.clone();
+                                        let rail_menu = rail_menu.clone();
+                                        Callback::from(move |_| {
+                                            rail_menu.set(None);
+                                            cb.emit(AppTab::Pipelines);
+                                        })
+                                    }}
+                                >
+                                    { icon_flow(14) }
+                                    <span>{ "Pipelines" }</span>
+                                </div>
+                            </div>
+                        }
+                    } else { html! {} } }
+                </div>
 
                 { rail_btn(
                     "Saved Queries",
                     props.active_nav == NavSection::SavedQueries,
                     icon_bookmark(16),
-                    props.on_open_tab.reform(|_| AppTab::SavedQueries),
+                    {
+                        let cb = props.on_open_tab.clone();
+                        let rail_menu = rail_menu.clone();
+                        Callback::from(move |_| {
+                            rail_menu.set(None);
+                            cb.emit(AppTab::SavedQueries);
+                        })
+                    },
                 ) }
 
                 { rail_btn(
                     "Upload data",
                     props.active_nav == NavSection::Upload,
                     icon_upload(16),
-                    props.on_open_tab.reform(|_| AppTab::Upload),
+                    {
+                        let cb = props.on_open_tab.clone();
+                        let rail_menu = rail_menu.clone();
+                        Callback::from(move |_| {
+                            rail_menu.set(None);
+                            cb.emit(AppTab::Upload);
+                        })
+                    },
                 ) }
 
                 { rail_btn(
                     "Pipelines",
                     props.active_nav == NavSection::Pipelines,
                     icon_flow(16),
-                    props.on_open_tab.reform(|_| AppTab::Pipelines),
+                    {
+                        let cb = props.on_open_tab.clone();
+                        let rail_menu = rail_menu.clone();
+                        Callback::from(move |_| {
+                            rail_menu.set(None);
+                            cb.emit(AppTab::Pipelines);
+                        })
+                    },
                 ) }
 
                 { rail_btn(
                     "Dashboards",
                     props.active_nav == NavSection::Dashboards,
                     icon_bars(16),
-                    props.on_open_tab.reform(|_| AppTab::Dashboards),
+                    {
+                        let cb = props.on_open_tab.clone();
+                        let rail_menu = rail_menu.clone();
+                        Callback::from(move |_| {
+                            rail_menu.set(None);
+                            cb.emit(AppTab::Dashboards);
+                        })
+                    },
                 ) }
 
                 <span style="flex: 1;" />
@@ -765,7 +959,47 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                                     })
                                                                 }}
                                                             >
-                                                                { "New folder" }
+                                                                { "Folder" }
+                                                            </div>
+                                                            <div class="pop-sep" />
+                                                            <div
+                                                                class="it"
+                                                                onclick={{
+                                                                    let menu = menu.clone();
+                                                                    let on_open_tab = props.on_open_tab.clone();
+                                                                    Callback::from(move |_| {
+                                                                        menu.set(None);
+                                                                        on_open_tab.emit(AppTab::Upload);
+                                                                    })
+                                                                }}
+                                                            >
+                                                                { "Upload files (CSV)" }
+                                                            </div>
+                                                            <div
+                                                                class="it"
+                                                                onclick={{
+                                                                    let menu = menu.clone();
+                                                                    let on_open_tab = props.on_open_tab.clone();
+                                                                    Callback::from(move |_| {
+                                                                        menu.set(None);
+                                                                        on_open_tab.emit(AppTab::Dashboards);
+                                                                    })
+                                                                }}
+                                                            >
+                                                                { "Dashboard" }
+                                                            </div>
+                                                            <div
+                                                                class="it"
+                                                                onclick={{
+                                                                    let menu = menu.clone();
+                                                                    let on_open_tab = props.on_open_tab.clone();
+                                                                    Callback::from(move |_| {
+                                                                        menu.set(None);
+                                                                        on_open_tab.emit(AppTab::Templates);
+                                                                    })
+                                                                }}
+                                                            >
+                                                                { "Template SQL" }
                                                             </div>
                                                             <div class="pop-sep" />
                                                             <div

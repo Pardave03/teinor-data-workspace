@@ -5,5 +5,6 @@ pub mod home;
 pub mod pipelines;
 pub mod saved_queries;
 pub mod sql_editor;
+pub mod templates;
 pub mod upload;
 pub mod workspaces;

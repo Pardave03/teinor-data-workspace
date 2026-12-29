@@ -62,6 +62,11 @@ pub fn topbar(props: &TopbarProps) -> Html {
                             true,
                             None,
                         ),
+                        AppTab::Templates => (
+                            html! { <>{ icon_folder(14) }<span>{ "Templates" }</span></> },
+                            true,
+                            None,
+                        ),
                         AppTab::Upload => (
                             html! { <>{ icon_upload(14) }<span>{ "Upload data" }</span></> },
                             true,

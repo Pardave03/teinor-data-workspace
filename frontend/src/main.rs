@@ -22,6 +22,7 @@ use crate::pages::home::HomePage;
 use crate::pages::pipelines::PipelinesPage;
 use crate::pages::saved_queries::SavedQueriesPage;
 use crate::pages::sql_editor::SqlEditorPage;
+use crate::pages::templates::TemplatesPage;
 use crate::pages::upload::UploadPage;
 use crate::pages::workspaces::WorkspacesPage;
 
@@ -431,6 +432,7 @@ fn app() -> Html {
             NavSection::Workspaces => open_tab.emit(AppTab::Workspaces),
             NavSection::Worksheets => open_tab.emit(AppTab::Worksheet((*active_worksheet_id).clone())),
             NavSection::SavedQueries => open_tab.emit(AppTab::SavedQueries),
+            NavSection::Templates => open_tab.emit(AppTab::Templates),
             NavSection::Pipelines => open_tab.emit(AppTab::Pipelines),
             NavSection::Dashboards => open_tab.emit(AppTab::Dashboards),
             NavSection::Databases => {
@@ -600,6 +602,12 @@ fn app() -> Html {
                                 <SavedQueriesPage
                                     on_open_sql={open_sql_in_worksheet.clone()}
                                     on_notify={show_toast.clone()}
+                                />
+                            },
+                            AppTab::Templates => html! {
+                                <TemplatesPage
+                                    db_tree={(*db_tree).clone()}
+                                    on_open_sql={open_sql_in_worksheet.clone()}
                                 />
                             },
                             AppTab::Pipelines => html! {
