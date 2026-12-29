@@ -40,6 +40,31 @@ fn default_worksheet(num: u32) -> WorksheetTab {
     }
 }
 
+fn next_untitled_num(worksheets: &[WorksheetTab]) -> u32 {
+    let mut used = std::collections::BTreeSet::new();
+    for w in worksheets {
+        let lower = w.title.trim().to_lowercase();
+        let stem = lower.strip_suffix(".sql").unwrap_or(&lower);
+        let num_part = stem
+            .strip_prefix("untitled ")
+            .or_else(|| stem.strip_prefix("worksheet "))
+            .or_else(|| stem.strip_prefix("untitled"))
+            .or_else(|| stem.strip_prefix("worksheet"));
+        if let Some(rest) = num_part {
+            if let Ok(n) = rest.trim().parse::<u32>() {
+                if n >= 1 {
+                    used.insert(n);
+                }
+            }
+        }
+    }
+    let mut candidate = 1u32;
+    while used.contains(&candidate) {
+        candidate += 1;
+    }
+    candidate
+}
+
 fn load_initial_worksheets() -> Vec<WorksheetTab> {
     if let Ok(saved) = LocalStorage::get::<Vec<WorksheetTab>>(KEY_WORKSHEETS) {
         if !saved.is_empty() {
@@ -56,6 +81,7 @@ fn app() -> Html {
     let explorer_tab = use_state(|| ExplorerTab::Workspaces);
     let explorer_search_open = use_state(|| false);
     let ws_refresh_tick = use_state(|| 0u32);
+    let selected_ws_id = use_state(|| None::<i64>);
 
     // Light mode default (Snowsight-inspired)
     let dark_mode = use_state(|| LocalStorage::get::<bool>(KEY_DARK_MODE).unwrap_or(false));
@@ -67,12 +93,11 @@ fn app() -> Html {
             .map(|w| w.id.clone())
             .unwrap_or_default()
     });
-    let ws_counter = use_state(|| (worksheets.len() as u32) + 1);
 
     let open_tabs = use_state(|| {
         let mut tabs = vec![AppTab::Home];
-        if let Some(first) = worksheets.first() {
-            tabs.push(AppTab::Worksheet(first.id.clone()));
+        for w in worksheets.iter() {
+            tabs.push(AppTab::Worksheet(w.id.clone()));
         }
         tabs
     });
@@ -84,7 +109,8 @@ fn app() -> Html {
     let health = use_state(|| None::<HealthResponse>);
     let db_tree = use_state(|| None::<DatabaseTreeResponse>);
     let db_loading = use_state(|| false);
-    let toast = use_state(|| None::<String>);
+    let toast = use_state(|| None::<(u32, String)>);
+    let toast_seq = use_mut_ref(|| 0u32);
 
     // Sync dark mode class on <html>
     {
@@ -146,10 +172,36 @@ fn app() -> Html {
         });
     }
 
+    let bump_ws_tick = {
+        let ws_refresh_tick = ws_refresh_tick.clone();
+        Callback::from(move |_| {
+            ws_refresh_tick.set(ws_refresh_tick.wrapping_add(1));
+        })
+    };
+
     let show_toast = {
         let toast = toast.clone();
+        let toast_seq = toast_seq.clone();
         Callback::from(move |msg: String| {
-            toast.set(Some(msg));
+            let seq = {
+                let mut g = toast_seq.borrow_mut();
+                *g = g.wrapping_add(1);
+                *g
+            };
+            toast.set(Some((seq, msg)));
+            if let Some(win) = web_sys::window() {
+                let toast_c = toast.clone();
+                let seq_ref = toast_seq.clone();
+                let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+                    if *seq_ref.borrow() == seq {
+                        toast_c.set(None);
+                    }
+                });
+                let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                    wasm_bindgen::JsCast::unchecked_ref(&cb),
+                    3500,
+                );
+            }
         })
     };
 
@@ -195,19 +247,20 @@ fn app() -> Html {
                 next_tabs
             };
             if let AppTab::Worksheet(id) = &tab {
-                if worksheets.len() > 1 {
-                    let next_ws: Vec<WorksheetTab> = (*worksheets)
-                        .iter()
-                        .filter(|w| w.id != *id)
-                        .cloned()
-                        .collect();
-                    if *active_worksheet_id == *id {
-                        if let Some(last) = next_ws.last() {
-                            active_worksheet_id.set(last.id.clone());
-                        }
-                    }
-                    worksheets.set(next_ws);
+                let next_ws: Vec<WorksheetTab> = (*worksheets)
+                    .iter()
+                    .filter(|w| w.id != *id)
+                    .cloned()
+                    .collect();
+                if *active_worksheet_id == *id {
+                    active_worksheet_id.set(
+                        next_ws
+                            .last()
+                            .map(|w| w.id.clone())
+                            .unwrap_or_default(),
+                    );
                 }
+                worksheets.set(next_ws);
             }
             if *active_tab == tab {
                 let fallback = final_tabs.last().cloned().unwrap_or(AppTab::Home);
@@ -223,12 +276,10 @@ fn app() -> Html {
     let open_sql_in_worksheet = {
         let worksheets = worksheets.clone();
         let active_worksheet_id = active_worksheet_id.clone();
-        let ws_counter = ws_counter.clone();
         let open_tabs = open_tabs.clone();
         let active_tab = active_tab.clone();
         Callback::from(move |(sql, title): (String, String)| {
-            let num = *ws_counter;
-            ws_counter.set(num + 1);
+            let num = next_untitled_num(&worksheets);
             let id = format!("ws-{}-{num}", js_sys::Date::now() as u64);
             let tab_title = if title.trim().is_empty() {
                 format!("Untitled {num}.sql")
@@ -257,7 +308,6 @@ fn app() -> Html {
     let open_workspace_file = {
         let worksheets = worksheets.clone();
         let active_worksheet_id = active_worksheet_id.clone();
-        let ws_counter = ws_counter.clone();
         let open_tabs = open_tabs.clone();
         let active_tab = active_tab.clone();
         Callback::from(move |(ws, file): (WorkspaceRecord, WorkspaceFileRecord)| {
@@ -295,8 +345,7 @@ fn app() -> Html {
                 worksheets.set(next);
                 id
             } else {
-                let num = *ws_counter;
-                ws_counter.set(num + 1);
+                let num = next_untitled_num(&worksheets);
                 let id = format!("ws-{}-{num}", js_sys::Date::now() as u64);
                 let mut next = (*worksheets).clone();
                 next.push(WorksheetTab {
@@ -378,14 +427,25 @@ fn app() -> Html {
         })
     };
 
+    let active_nav = active_tab.nav_section();
+    let active_worksheet = match &*active_tab {
+        AppTab::Worksheet(id) => worksheets.iter().find(|w| w.id == *id).cloned(),
+        _ => worksheets
+            .iter()
+            .find(|w| w.id == *active_worksheet_id)
+            .cloned(),
+    }
+    .or_else(|| worksheets.first().cloned())
+    .unwrap_or_else(|| default_worksheet(1));
+
     let update_active_sql = {
         let worksheets = worksheets.clone();
-        let active_id = (*active_worksheet_id).clone();
+        let target_id = active_worksheet.id.clone();
         Callback::from(move |next_sql: String| {
             let next: Vec<WorksheetTab> = (*worksheets)
                 .iter()
                 .map(|w| {
-                    if w.id == active_id {
+                    if w.id == target_id {
                         WorksheetTab {
                             id: w.id.clone(),
                             title: w.title.clone(),
@@ -423,14 +483,26 @@ fn app() -> Html {
 
     let on_navigate = {
         let open_tab = open_tab.clone();
+        let worksheets = worksheets.clone();
+        let new_worksheet = new_worksheet.clone();
         let active_worksheet_id = active_worksheet_id.clone();
-        let selected_db_table = selected_db_table.clone();
         let panel_open = panel_open.clone();
         let explorer_tab = explorer_tab.clone();
         Callback::from(move |sec: NavSection| match sec {
             NavSection::Home => open_tab.emit(AppTab::Home),
             NavSection::Workspaces => open_tab.emit(AppTab::Workspaces),
-            NavSection::Worksheets => open_tab.emit(AppTab::Worksheet((*active_worksheet_id).clone())),
+            NavSection::Worksheets => {
+                if let Some(id) = worksheets
+                    .iter()
+                    .find(|w| w.id == *active_worksheet_id)
+                    .or_else(|| worksheets.first())
+                    .map(|w| w.id.clone())
+                {
+                    open_tab.emit(AppTab::Worksheet(id));
+                } else {
+                    new_worksheet.emit(());
+                }
+            }
             NavSection::SavedQueries => open_tab.emit(AppTab::SavedQueries),
             NavSection::Templates => open_tab.emit(AppTab::Templates),
             NavSection::Pipelines => open_tab.emit(AppTab::Pipelines),
@@ -444,17 +516,6 @@ fn app() -> Html {
             NavSection::History => open_tab.emit(AppTab::History),
         })
     };
-
-    let active_nav = active_tab.nav_section();
-    let active_worksheet = match &*active_tab {
-        AppTab::Worksheet(id) => worksheets.iter().find(|w| w.id == *id).cloned(),
-        _ => worksheets
-            .iter()
-            .find(|w| w.id == *active_worksheet_id)
-            .cloned(),
-    }
-    .or_else(|| worksheets.first().cloned())
-    .unwrap_or_else(|| default_worksheet(1));
 
     let active_ws_link = match &*active_tab {
         AppTab::Worksheet(_) => active_worksheet
@@ -514,6 +575,12 @@ fn app() -> Html {
                     db_loading={*db_loading}
                     active_ws_link={active_ws_link}
                     ws_refresh_tick={*ws_refresh_tick}
+                    selected_ws_id={*selected_ws_id}
+                    on_select_ws={{
+                        let selected_ws_id = selected_ws_id.clone();
+                        Callback::from(move |id: Option<i64>| selected_ws_id.set(id))
+                    }}
+                    on_ws_data_changed={bump_ws_tick.clone()}
                     on_toggle_panel={{
                         let panel_open = panel_open.clone();
                         Callback::from(move |_| panel_open.set(!*panel_open))
@@ -577,11 +644,14 @@ fn app() -> Html {
                                 <WorkspacesPage
                                     db_tree={(*db_tree).clone()}
                                     hide_sidebar={*panel_open}
-                                    on_open_workspace_file={open_workspace_file.clone()}
-                                    on_data_changed={{
-                                        let ws_refresh_tick = ws_refresh_tick.clone();
-                                        Callback::from(move |_| ws_refresh_tick.set(ws_refresh_tick.wrapping_add(1)))
+                                    ws_refresh_tick={*ws_refresh_tick}
+                                    selected_ws_id={*selected_ws_id}
+                                    on_select_ws={{
+                                        let selected_ws_id = selected_ws_id.clone();
+                                        Callback::from(move |id: Option<i64>| selected_ws_id.set(id))
                                     }}
+                                    on_open_workspace_file={open_workspace_file.clone()}
+                                    on_data_changed={bump_ws_tick.clone()}
                                     on_notify={show_toast.clone()}
                                 />
                             },
@@ -590,6 +660,7 @@ fn app() -> Html {
                                     key={active_worksheet.id.clone()}
                                     worksheet={active_worksheet.clone()}
                                     db_tree={(*db_tree).clone()}
+                                    ws_refresh_tick={*ws_refresh_tick}
                                     global_panel_open={*panel_open}
                                     on_close_global_panel={{
                                         let panel_open = panel_open.clone();
@@ -688,7 +759,7 @@ fn app() -> Html {
                 </main>
             </div>
 
-            { if let Some(msg) = (*toast).as_ref() {
+            { if let Some((_, msg)) = (*toast).as_ref() {
                 let toast_c = toast.clone();
                 html! {
                     <div id="toast" style="display: block;" onclick={Callback::from(move |_| toast_c.set(None))} title="Click para cerrar">

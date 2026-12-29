@@ -27,6 +27,9 @@ pub struct SidebarProps {
     pub db_loading: bool,
     pub active_ws_link: Option<(i64, i64)>,
     pub ws_refresh_tick: u32,
+    pub selected_ws_id: Option<i64>,
+    pub on_select_ws: Callback<Option<i64>>,
+    pub on_ws_data_changed: Callback<()>,
     pub on_toggle_panel: Callback<()>,
     pub on_set_panel: Callback<(bool, ExplorerTab)>,
     pub on_toggle_search: Callback<()>,
@@ -161,7 +164,6 @@ pub fn sidebar(props: &SidebarProps) -> Html {
 
     // Workspaces live backend state
     let workspaces = use_state(Vec::<WorkspaceRecord>::new);
-    let selected_ws_id = use_state(|| None::<i64>);
     let ws_folders = use_state(Vec::<WorkspaceFolderRecord>::new);
     let ws_files = use_state(Vec::<WorkspaceFileSummary>::new);
     let ws_loading = use_state(|| false);
@@ -187,7 +189,8 @@ pub fn sidebar(props: &SidebarProps) -> Html {
     // Load workspaces when panel opens, refresh tick changes, or backend finishes connecting
     {
         let workspaces = workspaces.clone();
-        let selected_ws_id = selected_ws_id.clone();
+        let cur_sel = props.selected_ws_id;
+        let on_select_ws = props.on_select_ws.clone();
         let ws_err = ws_err.clone();
         let db_ok = props
             .health
@@ -200,12 +203,12 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                 match api::get_workspaces().await {
                     Ok(list) => {
                         ws_err.set(None);
-                        if let Some(cur) = *selected_ws_id {
+                        if let Some(cur) = cur_sel {
                             if !list.iter().any(|w| w.id == cur) {
-                                selected_ws_id.set(list.first().map(|w| w.id));
+                                on_select_ws.emit(list.first().map(|w| w.id));
                             }
-                        } else {
-                            selected_ws_id.set(list.first().map(|w| w.id));
+                        } else if let Some(first) = list.first() {
+                            on_select_ws.emit(Some(first.id));
                         }
                         workspaces.set(list);
                     }
@@ -216,9 +219,18 @@ pub fn sidebar(props: &SidebarProps) -> Html {
         });
     }
 
+    // Reset expanded folders when switching workspace
+    {
+        let open_ws_folders = open_ws_folders.clone();
+        use_effect_with(props.selected_ws_id, move |_| {
+            open_ws_folders.set(BTreeSet::new());
+            || ()
+        });
+    }
+
     // Load folders + files for selected workspace
     {
-        let ws_id_opt = *selected_ws_id;
+        let ws_id_opt = props.selected_ws_id;
         let ws_folders = ws_folders.clone();
         let ws_files = ws_files.clone();
         let ws_loading = ws_loading.clone();
@@ -295,7 +307,9 @@ pub fn sidebar(props: &SidebarProps) -> Html {
         let quick_mode = quick_mode.clone();
         let quick_name = quick_name.clone();
         let quick_busy = quick_busy.clone();
-        let selected_ws_id = selected_ws_id.clone();
+        let cur_ws_id = props.selected_ws_id;
+        let on_select_ws = props.on_select_ws.clone();
+        let on_ws_data_changed = props.on_ws_data_changed.clone();
         let workspaces = workspaces.clone();
         let local_tick = local_tick.clone();
         let on_open_workspace_file = props.on_open_workspace_file.clone();
@@ -312,16 +326,18 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                 let quick_name = quick_name.clone();
                 let quick_busy = quick_busy.clone();
                 let local_tick = local_tick.clone();
-                let selected_ws_id = selected_ws_id.clone();
+                let on_select_ws = on_select_ws.clone();
+                let on_ws_data_changed = on_ws_data_changed.clone();
                 let on_notify = on_notify.clone();
                 spawn_local(async move {
                     quick_busy.set(true);
                     match api::create_workspace(&raw, "").await {
                         Ok(ws) => {
-                            selected_ws_id.set(Some(ws.id));
+                            on_select_ws.emit(Some(ws.id));
                             quick_mode.set(None);
                             quick_name.set(String::new());
-                            local_tick.set(*local_tick + 1);
+                            local_tick.set(local_tick.wrapping_add(1));
+                            on_ws_data_changed.emit(());
                             on_notify.emit(format!("Workspace '{}' creado.", ws.name));
                         }
                         Err(err) => on_notify.emit(format!("Error al crear workspace: {err}")),
@@ -330,7 +346,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                 });
                 return;
             }
-            let Some(wid) = *selected_ws_id else {
+            let Some(wid) = cur_ws_id else {
                 on_notify.emit("Primero crea o selecciona un Workspace.".to_string());
                 return;
             };
@@ -339,6 +355,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
             let quick_name = quick_name.clone();
             let quick_busy = quick_busy.clone();
             let local_tick = local_tick.clone();
+            let on_ws_data_changed = on_ws_data_changed.clone();
             let on_open_workspace_file = on_open_workspace_file.clone();
             let on_notify = on_notify.clone();
             spawn_local(async move {
@@ -355,7 +372,8 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                         Ok(rec) => {
                             quick_mode.set(None);
                             quick_name.set(String::new());
-                            local_tick.set(*local_tick + 1);
+                            local_tick.set(local_tick.wrapping_add(1));
+                            on_ws_data_changed.emit(());
                             on_notify.emit(format!("Archivo {fname} creado."));
                             if let Some(ws) = ws_opt {
                                 on_open_workspace_file.emit((ws, rec));
@@ -368,7 +386,8 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                         Ok(folder) => {
                             quick_mode.set(None);
                             quick_name.set(String::new());
-                            local_tick.set(*local_tick + 1);
+                            local_tick.set(local_tick.wrapping_add(1));
+                            on_ws_data_changed.emit(());
                             on_notify.emit(format!("Carpeta '{}' creada.", folder.name));
                         }
                         Err(err) => on_notify.emit(format!("Error al crear carpeta: {err}")),
@@ -397,7 +416,8 @@ pub fn sidebar(props: &SidebarProps) -> Html {
         "status-dot err"
     };
 
-    let current_ws = selected_ws_id
+    let current_ws = props
+        .selected_ws_id
         .and_then(|id| workspaces.iter().find(|w| w.id == id))
         .cloned();
     let q_lower = search_q.trim().to_lowercase();
@@ -788,14 +808,14 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                                     <>
                                                                         { for workspaces.iter().map(|w| {
                                                                             let wid = w.id;
-                                                                            let is_sel = *selected_ws_id == Some(wid);
-                                                                            let selected_ws_id = selected_ws_id.clone();
+                                                                            let is_sel = props.selected_ws_id == Some(wid);
+                                                                            let on_select_ws = props.on_select_ws.clone();
                                                                             let menu = menu.clone();
                                                                             html! {
                                                                                 <div
                                                                                     class={if is_sel { "it on" } else { "it" }}
                                                                                     onclick={Callback::from(move |_| {
-                                                                                        selected_ws_id.set(Some(wid));
+                                                                                        on_select_ws.emit(Some(wid));
                                                                                         menu.set(None);
                                                                                     })}
                                                                                 >

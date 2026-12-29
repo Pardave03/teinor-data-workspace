@@ -167,6 +167,7 @@ fn render_ws_branch(
 pub struct SqlEditorProps {
     pub worksheet: WorksheetTab,
     pub db_tree: Option<DatabaseTreeResponse>,
+    pub ws_refresh_tick: u32,
     pub global_panel_open: bool,
     pub on_close_global_panel: Callback<()>,
     pub on_change_sql: Callback<String>,
@@ -280,7 +281,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
     }
 
     {
-        let tick = *ws_tick;
+        let tick = (*ws_tick, props.ws_refresh_tick, *ws_save_modal_open);
         let ws_list = ws_list.clone();
         let ws_loading = ws_loading.clone();
         let ws_err = ws_err.clone();
@@ -315,7 +316,7 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
 
     {
         let sel_id = *selected_ws_id;
-        let tick = *ws_files_tick;
+        let tick = (*ws_files_tick, props.ws_refresh_tick);
         let ws_files = ws_files.clone();
         let ws_folders = ws_folders.clone();
         let ws_files_loading = ws_files_loading.clone();

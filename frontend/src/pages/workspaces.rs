@@ -18,6 +18,9 @@ use crate::models::{
 pub struct WorkspacesPageProps {
     pub db_tree: Option<DatabaseTreeResponse>,
     pub hide_sidebar: bool,
+    pub ws_refresh_tick: u32,
+    pub selected_ws_id: Option<i64>,
+    pub on_select_ws: Callback<Option<i64>>,
     pub on_open_workspace_file: Callback<(WorkspaceRecord, WorkspaceFileRecord)>,
     pub on_data_changed: Callback<()>,
     pub on_notify: Callback<String>,
@@ -141,23 +144,44 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
     let deleting = use_state(|| false);
     let delete_err = use_state(|| None::<String>);
 
-    // Fetch all workspaces on mount / ws_tick
+    // Sync selected workspace when changed externally from the Explorer Panel
     {
-        let tick = *ws_tick;
+        let selected_ws_id = selected_ws_id.clone();
+        use_effect_with(props.selected_ws_id, move |ext| {
+            if let Some(id) = *ext {
+                if *selected_ws_id != Some(id) {
+                    selected_ws_id.set(Some(id));
+                }
+            }
+            || ()
+        });
+    }
+
+    // Fetch all workspaces on mount / ws_tick / external ws_refresh_tick
+    {
+        let tick = (*ws_tick, props.ws_refresh_tick);
         let workspaces = workspaces.clone();
         let ws_loading = ws_loading.clone();
         let ws_error = ws_error.clone();
         let selected_ws_id = selected_ws_id.clone();
+        let ext_sel = props.selected_ws_id;
+        let on_select_ws = props.on_select_ws.clone();
         use_effect_with(tick, move |_| {
             spawn_local(async move {
                 ws_loading.set(true);
                 ws_error.set(None);
                 match api::get_workspaces().await {
                     Ok(list) => {
-                        let current_sel = *selected_ws_id;
-                        let keep = current_sel.filter(|id| list.iter().any(|w| w.id == *id));
+                        let preferred = ext_sel.or(*selected_ws_id);
+                        let keep = preferred.filter(|id| list.iter().any(|w| w.id == *id));
                         if keep.is_none() {
-                            selected_ws_id.set(list.first().map(|w| w.id));
+                            let next = list.first().map(|w| w.id);
+                            selected_ws_id.set(next);
+                            if ext_sel != next {
+                                on_select_ws.emit(next);
+                            }
+                        } else if *selected_ws_id != keep {
+                            selected_ws_id.set(keep);
                         }
                         workspaces.set(list);
                     }
@@ -202,7 +226,7 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
     {
         let sel_id = *selected_ws_id;
         let cur_folder = *current_folder_id;
-        let tick = *ws_contents_tick;
+        let tick = (*ws_contents_tick, props.ws_refresh_tick);
         let selected_ws_detail = selected_ws_detail.clone();
         let folders = folders.clone();
         let current_folder_id = current_folder_id.clone();
@@ -927,7 +951,11 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
                                     let ws_id = ws.id;
                                     let sel_cb = {
                                         let selected_ws_id = selected_ws_id.clone();
-                                        Callback::from(move |_| selected_ws_id.set(Some(ws_id)))
+                                        let on_select_ws = props.on_select_ws.clone();
+                                        Callback::from(move |_| {
+                                            selected_ws_id.set(Some(ws_id));
+                                            on_select_ws.emit(Some(ws_id));
+                                        })
                                     };
                                     let cls = if active { "ws-list-card active" } else { "ws-list-card" };
                                     let root_count = all_files.iter().filter(|f| f.folder_id.is_none()).count();
@@ -1067,6 +1095,7 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
                                     <div class="row-wrap" style="gap: 8px;">
                                         { if props.hide_sidebar && workspaces.len() > 1 {
                                             let selected_ws_id_c = selected_ws_id.clone();
+                                            let on_select_ws = props.on_select_ws.clone();
                                             let cur_val = selected_ws_id.map(|id| id.to_string()).unwrap_or_default();
                                             html! {
                                                 <select
@@ -1077,6 +1106,7 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
                                                         if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
                                                             if let Ok(id) = el.value().parse::<i64>() {
                                                                 selected_ws_id_c.set(Some(id));
+                                                                on_select_ws.emit(Some(id));
                                                             }
                                                         }
                                                     })}
