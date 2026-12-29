@@ -167,6 +167,8 @@ fn render_ws_branch(
 pub struct SqlEditorProps {
     pub worksheet: WorksheetTab,
     pub db_tree: Option<DatabaseTreeResponse>,
+    pub global_panel_open: bool,
+    pub on_close_global_panel: Callback<()>,
     pub on_change_sql: Callback<String>,
     pub on_open_table: Callback<(String, String)>,
     pub on_open_workspace_file: Callback<(WorkspaceRecord, WorkspaceFileRecord)>,
@@ -178,7 +180,16 @@ pub struct SqlEditorProps {
 
 #[function_component(SqlEditorPage)]
 pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
-    let browser_open = use_state(|| true);
+    let browser_open = use_state(|| !props.global_panel_open);
+    {
+        let browser_open = browser_open.clone();
+        use_effect_with(props.global_panel_open, move |global_open| {
+            if *global_open {
+                browser_open.set(false);
+            }
+            || ()
+        });
+    }
     let browser_tab = use_state(|| "objects"); // "objects" | "workspaces" | "saved"
     let tree_filter = use_state(String::new);
     let open_schemas = use_state(|| {
@@ -1517,7 +1528,11 @@ pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
                                     title="Mostrar panel lateral"
                                     onclick={{
                                         let browser_open = browser_open.clone();
-                                        Callback::from(move |_| browser_open.set(true))
+                                        let on_close_global_panel = props.on_close_global_panel.clone();
+                                        Callback::from(move |_| {
+                                            on_close_global_panel.emit(());
+                                            browser_open.set(true);
+                                        })
                                     }}
                                 >
                                     { icon_panel_left(13) }

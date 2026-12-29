@@ -184,12 +184,17 @@ pub fn sidebar(props: &SidebarProps) -> Html {
     let quick_name = use_state(String::new);
     let quick_busy = use_state(|| false);
 
-    // Load workspaces when panel opens or refresh tick changes
+    // Load workspaces when panel opens, refresh tick changes, or backend finishes connecting
     {
         let workspaces = workspaces.clone();
         let selected_ws_id = selected_ws_id.clone();
         let ws_err = ws_err.clone();
-        let dep = (props.ws_refresh_tick, *local_tick);
+        let db_ok = props
+            .health
+            .as_ref()
+            .map(|h| h.db_connected)
+            .unwrap_or(false);
+        let dep = (props.ws_refresh_tick, *local_tick, db_ok);
         use_effect_with(dep, move |_| {
             spawn_local(async move {
                 match api::get_workspaces().await {

@@ -590,6 +590,11 @@ fn app() -> Html {
                                     key={active_worksheet.id.clone()}
                                     worksheet={active_worksheet.clone()}
                                     db_tree={(*db_tree).clone()}
+                                    global_panel_open={*panel_open}
+                                    on_close_global_panel={{
+                                        let panel_open = panel_open.clone();
+                                        Callback::from(move |_| panel_open.set(false))
+                                    }}
                                     on_change_sql={update_active_sql}
                                     on_open_table={open_table_in_databases.clone()}
                                     on_open_workspace_file={open_workspace_file.clone()}
