@@ -178,7 +178,7 @@ pub struct SqlEditorProps {
 
 #[function_component(SqlEditorPage)]
 pub fn sql_editor_page(props: &SqlEditorProps) -> Html {
-    let browser_open = use_state(|| true);
+    let browser_open = use_state(|| false);
     let browser_tab = use_state(|| "objects"); // "objects" | "workspaces" | "saved"
     let tree_filter = use_state(String::new);
     let open_schemas = use_state(|| {

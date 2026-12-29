@@ -399,6 +399,8 @@ pub enum NavSection {
     Home,
     Workspaces,
     Worksheets,
+    SavedQueries,
+    Pipelines,
     Dashboards,
     Databases,
     Upload,
@@ -410,11 +412,62 @@ impl NavSection {
         match self {
             NavSection::Home => ("Workspace", "Home"),
             NavSection::Workspaces => ("Projects", "Workspaces"),
-            NavSection::Worksheets => ("Projects", "Worksheets"),
+            NavSection::Worksheets => ("Projects", "SQL Editor"),
+            NavSection::SavedQueries => ("Projects", "Saved Queries"),
+            NavSection::Pipelines => ("Data", "Pipelines"),
             NavSection::Dashboards => ("Projects", "Dashboards"),
             NavSection::Databases => ("Data", "Databases"),
-            NavSection::Upload => ("Data", "Add Data"),
+            NavSection::Upload => ("Data", "Upload data"),
             NavSection::History => ("Monitoring", "Query History"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExplorerTab {
+    Workspaces,
+    Databases,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppTab {
+    Home,
+    Worksheet(String),
+    Table(String, String),
+    History,
+    SavedQueries,
+    Upload,
+    Pipelines,
+    Dashboards,
+    Workspaces,
+}
+
+impl AppTab {
+    pub fn key(&self) -> String {
+        match self {
+            AppTab::Home => "home".to_string(),
+            AppTab::Worksheet(id) => format!("ws:{id}"),
+            AppTab::Table(schema, table) => format!("tbl:{schema}.{table}"),
+            AppTab::History => "history".to_string(),
+            AppTab::SavedQueries => "saved".to_string(),
+            AppTab::Upload => "upload".to_string(),
+            AppTab::Pipelines => "pipes".to_string(),
+            AppTab::Dashboards => "dash".to_string(),
+            AppTab::Workspaces => "workspaces".to_string(),
+        }
+    }
+
+    pub fn nav_section(&self) -> NavSection {
+        match self {
+            AppTab::Home => NavSection::Home,
+            AppTab::Worksheet(_) => NavSection::Worksheets,
+            AppTab::Table(_, _) => NavSection::Databases,
+            AppTab::History => NavSection::History,
+            AppTab::SavedQueries => NavSection::SavedQueries,
+            AppTab::Upload => NavSection::Upload,
+            AppTab::Pipelines => NavSection::Pipelines,
+            AppTab::Dashboards => NavSection::Dashboards,
+            AppTab::Workspaces => NavSection::Workspaces,
         }
     }
 }

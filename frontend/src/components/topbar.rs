@@ -2,21 +2,24 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::icons::{
-    icon_chevron_right, icon_close, icon_folder, icon_plus, icon_refresh, icon_worksheet,
+    icon_bars, icon_bookmark, icon_clock, icon_close, icon_flow, icon_focus, icon_folder,
+    icon_home, icon_plus, icon_refresh, icon_table, icon_upload,
 };
-use crate::models::{NavSection, WorksheetTab};
+use crate::models::{AppTab, WorksheetTab};
 
 #[derive(Properties, PartialEq)]
 pub struct TopbarProps {
-    pub active_nav: NavSection,
+    pub open_tabs: Vec<AppTab>,
+    pub active_tab: AppTab,
     pub worksheets: Vec<WorksheetTab>,
-    pub active_worksheet_id: String,
-    pub on_select_worksheet: Callback<String>,
-    pub on_close_worksheet: Callback<String>,
+    pub panel_open: bool,
+    pub db_loading: bool,
+    pub on_select_tab: Callback<AppTab>,
+    pub on_close_tab: Callback<AppTab>,
     pub on_rename_worksheet: Callback<(String, String)>,
     pub on_new_worksheet: Callback<()>,
+    pub on_toggle_panel: Callback<()>,
     pub on_refresh_all: Callback<()>,
-    pub db_loading: bool,
 }
 
 #[function_component(Topbar)]
@@ -24,182 +27,195 @@ pub fn topbar(props: &TopbarProps) -> Html {
     let editing_id = use_state(|| None::<String>);
     let editing_val = use_state(String::new);
 
-    let is_worksheets = props.active_nav == NavSection::Worksheets;
-    let (group, title) = props.active_nav.meta();
-    let can_close = props.worksheets.len() > 1;
-
     html! {
-        <header class={if is_worksheets { "topbar tabs-mode" } else { "topbar" }}>
-            { if is_worksheets {
-                html! {
-                    <>
-                        <div class="ws-tabs" role="tablist" aria-label="Hojas de consulta SQL">
-                            { for props.worksheets.iter().map(|tab| {
-                                let id = tab.id.clone();
-                                let active = tab.id == props.active_worksheet_id;
-                                let is_editing = editing_id.as_deref() == Some(tab.id.as_str());
-                                let cls = if active { "ws-tab active" } else { "ws-tab" };
+        <header class="tabs" role="tablist" aria-label="Pestañas abiertas">
+            <div class="tabs-scroll">
+                { for props.open_tabs.iter().map(|tab| {
+                    let is_active = *tab == props.active_tab;
+                    let tab_c = tab.clone();
+                    let select_cb = {
+                        let cb = props.on_select_tab.clone();
+                        Callback::from(move |_| cb.emit(tab_c.clone()))
+                    };
+                    let tab_close = tab.clone();
+                    let close_cb = {
+                        let cb = props.on_close_tab.clone();
+                        Callback::from(move |e: MouseEvent| {
+                            e.stop_propagation();
+                            cb.emit(tab_close.clone());
+                        })
+                    };
 
-                                let select_cb = {
-                                    let cb = props.on_select_worksheet.clone();
-                                    let id_c = id.clone();
-                                    Callback::from(move |_| cb.emit(id_c.clone()))
-                                };
+                    let (label_html, can_close, ws_edit_info) = match tab {
+                        AppTab::Home => (
+                            html! { <>{ icon_home(14) }<span>{ "Home" }</span></> },
+                            false,
+                            None,
+                        ),
+                        AppTab::History => (
+                            html! { <>{ icon_clock(14) }<span>{ "Query History" }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::SavedQueries => (
+                            html! { <>{ icon_bookmark(14) }<span>{ "Saved Queries" }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::Upload => (
+                            html! { <>{ icon_upload(14) }<span>{ "Upload data" }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::Pipelines => (
+                            html! { <>{ icon_flow(14) }<span>{ "Pipelines" }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::Dashboards => (
+                            html! { <>{ icon_bars(14) }<span>{ "Dashboards" }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::Workspaces => (
+                            html! { <>{ icon_folder(14) }<span>{ "Workspaces" }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::Table(_schema, table) => (
+                            html! { <>{ icon_table(14) }<span class="truncate" style="max-width: 150px;">{ table }</span></> },
+                            true,
+                            None,
+                        ),
+                        AppTab::Worksheet(id) => {
+                            let title = props
+                                .worksheets
+                                .iter()
+                                .find(|w| w.id == *id)
+                                .map(|w| w.title.clone())
+                                .unwrap_or_else(|| "Untitled.sql".to_string());
+                            let is_editing = editing_id.as_deref() == Some(id.as_str());
+                            let content = if is_editing {
+                                let id_commit = id.clone();
+                                let editing_id_c = editing_id.clone();
+                                let editing_val_c = editing_val.clone();
+                                let rename_cb = props.on_rename_worksheet.clone();
 
-                                let start_rename = {
-                                    let editing_id = editing_id.clone();
-                                    let editing_val = editing_val.clone();
-                                    let id_c = id.clone();
-                                    let cur_title = tab.title.clone();
-                                    Callback::from(move |e: MouseEvent| {
-                                        e.stop_propagation();
-                                        editing_id.set(Some(id_c.clone()));
-                                        editing_val.set(cur_title.clone());
-                                    })
-                                };
-
-                                let commit_rename = {
-                                    let editing_id = editing_id.clone();
-                                    let editing_val = editing_val.clone();
-                                    let cb = props.on_rename_worksheet.clone();
-                                    let id_c = id.clone();
-                                    Callback::from(move |_| {
-                                        let trimmed = editing_val.trim().to_string();
-                                        if !trimmed.is_empty() {
-                                            cb.emit((id_c.clone(), trimmed));
-                                        }
-                                        editing_id.set(None);
-                                    })
-                                };
-
-                                let on_key = {
-                                    let editing_id = editing_id.clone();
-                                    let editing_val = editing_val.clone();
-                                    let cb = props.on_rename_worksheet.clone();
-                                    let id_c = id.clone();
-                                    Callback::from(move |e: KeyboardEvent| {
-                                        if e.key() == "Enter" {
-                                            e.prevent_default();
-                                            let trimmed = editing_val.trim().to_string();
-                                            if !trimmed.is_empty() {
-                                                cb.emit((id_c.clone(), trimmed));
-                                            }
-                                            editing_id.set(None);
-                                        } else if e.key() == "Escape" {
-                                            editing_id.set(None);
-                                        }
-                                    })
-                                };
-
-                                let close_cb = {
-                                    let cb = props.on_close_worksheet.clone();
-                                    let id_c = id.clone();
-                                    Callback::from(move |e: MouseEvent| {
-                                        e.stop_propagation();
-                                        cb.emit(id_c.clone());
-                                    })
-                                };
-
-                                let linked_title = tab.workspace_link.as_ref().map(|l| {
-                                    format!(
-                                        "Workspace: {} / {} (Creado: {} · Modificado: {})",
-                                        l.workspace_name, l.file_name, l.created_at, l.updated_at
-                                    )
-                                });
+                                let id_key = id.clone();
+                                let editing_id_k = editing_id.clone();
+                                let editing_val_k = editing_val.clone();
+                                let rename_k = props.on_rename_worksheet.clone();
 
                                 html! {
-                                    <div
-                                        class={cls}
-                                        role="tab"
-                                        aria-selected={active.to_string()}
-                                        onclick={select_cb}
-                                        ondblclick={start_rename}
-                                        title={linked_title.unwrap_or_else(|| "Doble click para renombrar".to_string())}
-                                    >
-                                        <span class="ws-tab-icon">
-                                            { if tab.workspace_link.is_some() { icon_folder(13) } else { icon_worksheet(13) } }
-                                        </span>
-                                        { if is_editing {
-                                            html! {
-                                                <input
-                                                    class="ws-tab-input"
-                                                    type="text"
-                                                    value={(*editing_val).clone()}
-                                                    onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
-                                                    oninput={{
-                                                        let editing_val = editing_val.clone();
-                                                        Callback::from(move |e: InputEvent| {
-                                                            if let Some(el) = e.target_dyn_into::<HtmlInputElement>() {
-                                                                editing_val.set(el.value());
-                                                            }
-                                                        })
-                                                    }}
-                                                    onkeydown={on_key}
-                                                    onblur={Callback::from(move |_| commit_rename.emit(()))}
-                                                />
-                                            }
-                                        } else {
-                                            html! { <span class="truncate" style="max-width: 140px;">{ &tab.title }</span> }
-                                        } }
-                                        { if can_close {
-                                            html! {
-                                                <button class="ws-tab-close" title="Cerrar pestaña" onclick={close_cb}>
-                                                    { icon_close(12) }
-                                                </button>
-                                            }
-                                        } else { html! {} } }
-                                    </div>
+                                    <>
+                                        <span class="sq">{ "SQL" }</span>
+                                        <input
+                                            class="ws-tab-input"
+                                            type="text"
+                                            value={(*editing_val).clone()}
+                                            onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                                            oninput={{
+                                                let editing_val = editing_val.clone();
+                                                Callback::from(move |e: InputEvent| {
+                                                    if let Some(el) = e.target_dyn_into::<HtmlInputElement>() {
+                                                        editing_val.set(el.value());
+                                                    }
+                                                })
+                                            }}
+                                            onkeydown={Callback::from(move |e: KeyboardEvent| {
+                                                if e.key() == "Enter" {
+                                                    e.prevent_default();
+                                                    let t = editing_val_k.trim().to_string();
+                                                    if !t.is_empty() {
+                                                        rename_k.emit((id_key.clone(), t));
+                                                    }
+                                                    editing_id_k.set(None);
+                                                } else if e.key() == "Escape" {
+                                                    editing_id_k.set(None);
+                                                }
+                                            })}
+                                            onblur={Callback::from(move |_| {
+                                                let t = editing_val_c.trim().to_string();
+                                                if !t.is_empty() {
+                                                    rename_cb.emit((id_commit.clone(), t));
+                                                }
+                                                editing_id_c.set(None);
+                                            })}
+                                        />
+                                    </>
                                 }
-                            }) }
-                            <button
-                                class="ws-tab-add"
-                                title="Nuevo SQL Worksheet"
-                                onclick={props.on_new_worksheet.reform(|_| ())}
-                            >
-                                { icon_plus(15) }
-                            </button>
-                        </div>
+                            } else {
+                                html! {
+                                    <>
+                                        <span class="sq">{ "SQL" }</span>
+                                        <span class="truncate" style="max-width: 150px;">{ &title }</span>
+                                    </>
+                                }
+                            };
+                            (content, true, Some((id.clone(), title)))
+                        }
+                    };
 
-                        <div class="row" style="flex-shrink: 0; gap: 4px;">
-                            <button
-                                class="icon-btn"
-                                title="Actualizar esquema"
-                                disabled={props.db_loading}
-                                onclick={props.on_refresh_all.reform(|_| ())}
-                            >
-                                { icon_refresh(14) }
-                            </button>
+                    let on_dbl = ws_edit_info.map(|(id_c, title_c)| {
+                        let editing_id = editing_id.clone();
+                        let editing_val = editing_val.clone();
+                        Callback::from(move |e: MouseEvent| {
+                            e.stop_propagation();
+                            editing_id.set(Some(id_c.clone()));
+                            editing_val.set(title_c.clone());
+                        })
+                    });
+
+                    let is_ws = matches!(tab, AppTab::Worksheet(_));
+                    html! {
+                        <div
+                            key={tab.key()}
+                            class={if is_active { "tab on" } else { "tab" }}
+                            role="tab"
+                            aria-selected={is_active.to_string()}
+                            onclick={select_cb}
+                            ondblclick={on_dbl}
+                            title={if is_ws { "Doble click para renombrar" } else { "" }}
+                        >
+                            { label_html }
+                            { if can_close {
+                                html! {
+                                    <span class="x" title="Cerrar pestaña" onclick={close_cb}>
+                                        { icon_close(13) }
+                                    </span>
+                                }
+                            } else { html! {} } }
                         </div>
-                    </>
-                }
-            } else {
-                html! {
-                    <>
-                        <div class="breadcrumb">
-                            <span class="breadcrumb-group">{ group }</span>
-                            <span class="breadcrumb-sep">{ icon_chevron_right(13) }</span>
-                            <span class="breadcrumb-title">{ title }</span>
-                        </div>
-                        <div class="row" style="flex-shrink: 0; gap: 6px;">
-                            <button
-                                class="icon-btn"
-                                title="Actualizar datos y conexión"
-                                disabled={props.db_loading}
-                                onclick={props.on_refresh_all.reform(|_| ())}
-                            >
-                                { icon_refresh(14) }
-                            </button>
-                            <button
-                                class="btn btn-sm"
-                                onclick={props.on_new_worksheet.reform(|_| ())}
-                            >
-                                { icon_plus(12) }
-                                <span>{ "SQL Worksheet" }</span>
-                            </button>
-                        </div>
-                    </>
-                }
-            } }
+                    }
+                }) }
+            </div>
+
+            <button
+                class="g tab-add"
+                title="Nuevo archivo SQL"
+                onclick={props.on_new_worksheet.reform(|_| ())}
+            >
+                { icon_plus(15) }
+            </button>
+
+            <div class="tabs-actions">
+                <button
+                    class="g"
+                    title="Actualizar datos y conexión"
+                    disabled={props.db_loading}
+                    onclick={props.on_refresh_all.reform(|_| ())}
+                >
+                    { icon_refresh(14) }
+                </button>
+                <button
+                    class={if !props.panel_open { "g tab-focus on" } else { "g tab-focus" }}
+                    title={if props.panel_open { "Ocultar panel lateral (modo enfoque)" } else { "Mostrar panel lateral" }}
+                    onclick={props.on_toggle_panel.reform(|_| ())}
+                >
+                    { icon_focus(14) }
+                    <span>{ "Focus" }</span>
+                </button>
+            </div>
         </header>
     }
 }

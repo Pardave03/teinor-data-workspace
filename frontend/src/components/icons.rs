@@ -447,3 +447,94 @@ pub fn icon_clock(size: u32) -> Html {
     )
 }
 
+pub fn icon_flow(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <rect x="4" y="4" width="6" height="6" rx="1" />
+                <rect x="14" y="14" width="6" height="6" rx="1" />
+                <path d="M10 7h3a2 2 0 0 1 2 2v5" />
+            </>
+        },
+    )
+}
+
+pub fn icon_gear(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12" />
+            </>
+        },
+    )
+}
+
+pub fn icon_more(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <circle cx="5" cy="12" r="1" fill="currentColor" />
+                <circle cx="12" cy="12" r="1" fill="currentColor" />
+                <circle cx="19" cy="12" r="1" fill="currentColor" />
+            </>
+        },
+    )
+}
+
+pub fn icon_sort(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <path d="M4 6h16" />
+                <path d="M7 12h10" />
+                <path d="M10 18h4" />
+            </>
+        },
+    )
+}
+
+pub fn icon_focus(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <path d="M4 9V4h5" />
+                <path d="M20 9V4h-5" />
+                <path d="M4 15v5h5" />
+                <path d="M20 15v5h-5" />
+            </>
+        },
+    )
+}
+
+pub fn icon_bars(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <path d="M4 20V10" />
+                <path d="M10 20V4" />
+                <path d="M16 20v-7" />
+                <path d="M22 20H2" />
+            </>
+        },
+    )
+}
+
+pub fn icon_user(size: u32) -> Html {
+    svg_icon(
+        size,
+        html! {
+            <>
+                <circle cx="12" cy="8" r="3" />
+                <path d="M5 20c0-3.5 3-6 7-6s7 2.5 7 6" />
+            </>
+        },
+    )
+}
+
