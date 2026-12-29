@@ -17,7 +17,9 @@ use crate::models::{
 #[derive(Properties, PartialEq)]
 pub struct WorkspacesPageProps {
     pub db_tree: Option<DatabaseTreeResponse>,
+    pub hide_sidebar: bool,
     pub on_open_workspace_file: Callback<(WorkspaceRecord, WorkspaceFileRecord)>,
+    pub on_data_changed: Callback<()>,
     pub on_notify: Callback<String>,
 }
 
@@ -166,6 +168,18 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
                 }
                 ws_loading.set(false);
             });
+            || ()
+        });
+    }
+
+    // Notify shell Explorer Panel whenever workspaces, folders, or files change
+    {
+        let on_data_changed = props.on_data_changed.clone();
+        let deps = (*ws_tick, *ws_contents_tick);
+        use_effect_with(deps, move |(t1, t2)| {
+            if *t1 > 0 || *t2 > 0 {
+                on_data_changed.emit(());
+            }
             || ()
         });
     }
@@ -836,7 +850,9 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
 
     html! {
         <div class="db-split">
-            <aside class="db-tree-pane">
+            { if !props.hide_sidebar {
+                html! {
+                    <aside class="db-tree-pane">
                 <div class="panel-header">
                     <span class="panel-title">
                         { format!("Workspaces ({})", workspaces.len()) }
@@ -986,6 +1002,8 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
                     } }
                 </div>
             </aside>
+                }
+            } else { html! {} } }
 
             <section class="db-detail-pane">
                 { if let Some(err) = (*ws_error).as_ref() {
@@ -1047,6 +1065,40 @@ pub fn workspaces_page(props: &WorkspacesPageProps) -> Html {
                                     </div>
 
                                     <div class="row-wrap" style="gap: 8px;">
+                                        { if props.hide_sidebar && workspaces.len() > 1 {
+                                            let selected_ws_id_c = selected_ws_id.clone();
+                                            let cur_val = selected_ws_id.map(|id| id.to_string()).unwrap_or_default();
+                                            html! {
+                                                <select
+                                                    class="select select-sm"
+                                                    value={cur_val}
+                                                    title="Cambiar workspace"
+                                                    onchange={Callback::from(move |e: Event| {
+                                                        if let Some(el) = e.target_dyn_into::<HtmlSelectElement>() {
+                                                            if let Ok(id) = el.value().parse::<i64>() {
+                                                                selected_ws_id_c.set(Some(id));
+                                                            }
+                                                        }
+                                                    })}
+                                                >
+                                                    { for workspaces.iter().map(|w| {
+                                                        html! { <option value={w.id.to_string()}>{ &w.name }</option> }
+                                                    }) }
+                                                </select>
+                                            }
+                                        } else { html! {} } }
+                                        { if props.hide_sidebar {
+                                            html! {
+                                                <button
+                                                    class="btn"
+                                                    disabled={is_undeployed}
+                                                    onclick={open_create_ws.clone()}
+                                                >
+                                                    { icon_plus(13) }
+                                                    <span>{ "Nuevo Workspace" }</span>
+                                                </button>
+                                            }
+                                        } else { html! {} } }
                                         <button
                                             class="btn"
                                             onclick={{

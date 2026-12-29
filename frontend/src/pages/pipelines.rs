@@ -59,7 +59,7 @@ pub fn pipelines_page(props: &PipelinesPageProps) -> Html {
                             <div class="card" style="flex: 1; min-width: 220px;">
                                 <div class="li" style="cursor: default;">
                                     <b>{ schema }</b>
-                                    <span class="mut">{ format!("{} tables", tables.len()) }</span>
+                                    <span class="mut">{ format!("{} tablas", tables.len()) }</span>
                                 </div>
                                 { if tables.is_empty() {
                                     html! {
@@ -99,11 +99,11 @@ pub fn pipelines_page(props: &PipelinesPageProps) -> Html {
                 <table>
                     <thead>
                         <tr>
-                            <th>{ "Stage" }</th>
-                            <th>{ "Source" }</th>
-                            <th>{ "Target" }</th>
-                            <th style="text-align: right;">{ "Tables" }</th>
-                            <th>{ "Status" }</th>
+                            <th>{ "Etapa" }</th>
+                            <th>{ "Origen" }</th>
+                            <th>{ "Destino" }</th>
+                            <th style="text-align: right;">{ "Tablas" }</th>
+                            <th>{ "Estado" }</th>
                         </tr>
                     </thead>
                     <tbody>

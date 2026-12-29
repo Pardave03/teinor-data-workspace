@@ -179,8 +179,8 @@ pub fn sidebar(props: &SidebarProps) -> Html {
         s
     });
 
-    // Quick inline creator dialog in panel (for New SQL file / New folder)
-    let quick_mode = use_state(|| None::<&'static str>); // "file" | "folder"
+    // Quick inline creator dialog in panel (for New SQL file / New folder / New workspace)
+    let quick_mode = use_state(|| None::<&'static str>); // "file" | "folder" | "workspace"
     let quick_name = use_state(String::new);
     let quick_busy = use_state(|| false);
 
@@ -300,6 +300,29 @@ pub fn sidebar(props: &SidebarProps) -> Html {
             let Some(mode) = *quick_mode else { return };
             let raw = quick_name.trim().to_string();
             if raw.is_empty() {
+                return;
+            }
+            if mode == "workspace" {
+                let quick_mode = quick_mode.clone();
+                let quick_name = quick_name.clone();
+                let quick_busy = quick_busy.clone();
+                let local_tick = local_tick.clone();
+                let selected_ws_id = selected_ws_id.clone();
+                let on_notify = on_notify.clone();
+                spawn_local(async move {
+                    quick_busy.set(true);
+                    match api::create_workspace(&raw, "").await {
+                        Ok(ws) => {
+                            selected_ws_id.set(Some(ws.id));
+                            quick_mode.set(None);
+                            quick_name.set(String::new());
+                            local_tick.set(*local_tick + 1);
+                            on_notify.emit(format!("Workspace '{}' creado.", ws.name));
+                        }
+                        Err(err) => on_notify.emit(format!("Error al crear workspace: {err}")),
+                    }
+                    quick_busy.set(false);
+                });
                 return;
             }
             let Some(wid) = *selected_ws_id else {
@@ -455,7 +478,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                 ) }
 
                 { rail_btn(
-                    "Query History",
+                    "Historial",
                     props.active_nav == NavSection::History,
                     icon_clock(16),
                     {
@@ -470,7 +493,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
 
                 <div class="rel">
                     { rail_btn(
-                        "Workspaces (submenú)",
+                        "Workspaces",
                         ws_group_active || *rail_menu == Some("workspaces"),
                         icon_panel_left(16),
                         {
@@ -501,7 +524,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                     }}
                                 >
                                     { icon_panel_left(14) }
-                                    <span>{ "Workspaces" }</span>
+                                    <span>{ "Explorador" }</span>
                                 </div>
                                 <div
                                     class={if props.active_nav == NavSection::SavedQueries { "rail-flyout-item on" } else { "rail-flyout-item" }}
@@ -515,7 +538,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                     }}
                                 >
                                     { icon_bookmark(14) }
-                                    <span>{ "Saved Queries" }</span>
+                                    <span>{ "Guardadas" }</span>
                                 </div>
                                 <div
                                     class={if props.active_nav == NavSection::Dashboards { "rail-flyout-item on" } else { "rail-flyout-item" }}
@@ -566,7 +589,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
 
                 <div class="rel">
                     { rail_btn(
-                        "Data (submenú)",
+                        "Datos",
                         data_group_active || *rail_menu == Some("data"),
                         icon_database(16),
                         {
@@ -584,7 +607,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                     { if *rail_menu == Some("data") {
                         html! {
                             <div class="rail-flyout" onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}>
-                                <div class="rail-flyout-hd">{ "Data" }</div>
+                                <div class="rail-flyout-hd">{ "Datos" }</div>
                                 <div
                                     class={if props.panel_open && props.explorer_tab == ExplorerTab::Databases { "rail-flyout-item on" } else { "rail-flyout-item" }}
                                     onclick={{
@@ -597,7 +620,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                     }}
                                 >
                                     { icon_database(14) }
-                                    <span>{ "Databases" }</span>
+                                    <span>{ "Bases de datos" }</span>
                                 </div>
                                 <div
                                     class={if props.active_nav == NavSection::Upload { "rail-flyout-item on" } else { "rail-flyout-item" }}
@@ -611,7 +634,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                     }}
                                 >
                                     { icon_upload(14) }
-                                    <span>{ "Upload data (CSV)" }</span>
+                                    <span>{ "Subir CSV" }</span>
                                 </div>
                                 <div
                                     class={if props.active_nav == NavSection::Pipelines { "rail-flyout-item on" } else { "rail-flyout-item" }}
@@ -631,62 +654,6 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                         }
                     } else { html! {} } }
                 </div>
-
-                { rail_btn(
-                    "Saved Queries",
-                    props.active_nav == NavSection::SavedQueries,
-                    icon_bookmark(16),
-                    {
-                        let cb = props.on_open_tab.clone();
-                        let rail_menu = rail_menu.clone();
-                        Callback::from(move |_| {
-                            rail_menu.set(None);
-                            cb.emit(AppTab::SavedQueries);
-                        })
-                    },
-                ) }
-
-                { rail_btn(
-                    "Upload data",
-                    props.active_nav == NavSection::Upload,
-                    icon_upload(16),
-                    {
-                        let cb = props.on_open_tab.clone();
-                        let rail_menu = rail_menu.clone();
-                        Callback::from(move |_| {
-                            rail_menu.set(None);
-                            cb.emit(AppTab::Upload);
-                        })
-                    },
-                ) }
-
-                { rail_btn(
-                    "Pipelines",
-                    props.active_nav == NavSection::Pipelines,
-                    icon_flow(16),
-                    {
-                        let cb = props.on_open_tab.clone();
-                        let rail_menu = rail_menu.clone();
-                        Callback::from(move |_| {
-                            rail_menu.set(None);
-                            cb.emit(AppTab::Pipelines);
-                        })
-                    },
-                ) }
-
-                { rail_btn(
-                    "Dashboards",
-                    props.active_nav == NavSection::Dashboards,
-                    icon_bars(16),
-                    {
-                        let cb = props.on_open_tab.clone();
-                        let rail_menu = rail_menu.clone();
-                        Callback::from(move |_| {
-                            rail_menu.set(None);
-                            cb.emit(AppTab::Dashboards);
-                        })
-                    },
-                ) }
 
                 <span style="flex: 1;" />
 
@@ -733,19 +700,19 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                 class={if props.explorer_tab == ExplorerTab::Databases { "on" } else { "" }}
                                 onclick={props.on_set_panel.reform(|_| (true, ExplorerTab::Databases))}
                             >
-                                { "Databases" }
+                                { "Datos" }
                             </b>
                             <span style="flex: 1;" />
                             <button
                                 class="g icon-only"
-                                title="New SQL file"
+                                title="Nuevo archivo SQL"
                                 onclick={props.on_new_worksheet.reform(|_| ())}
                             >
                                 { icon_plus(15) }
                             </button>
                             <button
                                 class="g icon-only"
-                                title="Search"
+                                title="Buscar"
                                 onclick={{
                                     let on_toggle_search = props.on_toggle_search.clone();
                                     let search_q = search_q.clone();
@@ -837,6 +804,21 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                             <div
                                                                 class="it"
                                                                 onclick={{
+                                                                    let quick_mode = quick_mode.clone();
+                                                                    let quick_name = quick_name.clone();
+                                                                    let menu = menu.clone();
+                                                                    Callback::from(move |_| {
+                                                                        menu.set(None);
+                                                                        quick_name.set(String::new());
+                                                                        quick_mode.set(Some("workspace"));
+                                                                    })
+                                                                }}
+                                                            >
+                                                                <span>{ "+ Nuevo Workspace" }</span>
+                                                            </div>
+                                                            <div
+                                                                class="it"
+                                                                onclick={{
                                                                     let on_open_tab = props.on_open_tab.clone();
                                                                     let menu = menu.clone();
                                                                     Callback::from(move |_| {
@@ -914,7 +896,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                     }}
                                                 >
                                                     { icon_plus(14) }
-                                                    <span>{ "Add new" }</span>
+                                                    <span>{ "Nuevo" }</span>
                                                 </button>
                                                 { if *menu == Some("add") {
                                                     html! {
@@ -938,7 +920,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                                     })
                                                                 }}
                                                             >
-                                                                { "New SQL file" }
+                                                                { "Archivo SQL" }
                                                             </div>
                                                             <div
                                                                 class="it"
@@ -959,7 +941,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                                     })
                                                                 }}
                                                             >
-                                                                { "Folder" }
+                                                                { "Carpeta" }
                                                             </div>
                                                             <div class="pop-sep" />
                                                             <div
@@ -973,7 +955,7 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                                     })
                                                                 }}
                                                             >
-                                                                { "Upload files (CSV)" }
+                                                                { "Subir CSV" }
                                                             </div>
                                                             <div
                                                                 class="it"
@@ -999,9 +981,24 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                                     })
                                                                 }}
                                                             >
-                                                                { "Template SQL" }
+                                                                { "Plantilla SQL" }
                                                             </div>
                                                             <div class="pop-sep" />
+                                                            <div
+                                                                class="it"
+                                                                onclick={{
+                                                                    let menu = menu.clone();
+                                                                    let quick_mode = quick_mode.clone();
+                                                                    let quick_name = quick_name.clone();
+                                                                    Callback::from(move |_| {
+                                                                        menu.set(None);
+                                                                        quick_name.set(String::new());
+                                                                        quick_mode.set(Some("workspace"));
+                                                                    })
+                                                                }}
+                                                            >
+                                                                { "Nuevo Workspace" }
+                                                            </div>
                                                             <div
                                                                 class="it"
                                                                 onclick={{
@@ -1037,7 +1034,11 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                     <input
                                                         class="panel-search"
                                                         style="margin-bottom: 6px;"
-                                                        placeholder={if mode == "file" { "nombre.sql" } else { "Nombre de carpeta" }}
+                                                        placeholder={match mode {
+                                                            "file" => "nombre.sql",
+                                                            "workspace" => "Nombre del workspace",
+                                                            _ => "Nombre de carpeta",
+                                                        }}
                                                         value={(*quick_name).clone()}
                                                         oninput={{
                                                             let quick_name = quick_name.clone();
@@ -1050,7 +1051,11 @@ pub fn sidebar(props: &SidebarProps) -> Html {
                                                     />
                                                     <div class="row" style="gap: 6px;">
                                                         <button class="btn-pri" style="flex: 1; justify-content: center; height: 26px; font-size: 12px;" type="submit" disabled={*quick_busy}>
-                                                            { if mode == "file" { "Crear SQL" } else { "Crear" } }
+                                                            { match mode {
+                                                                "file" => "Crear SQL",
+                                                                "workspace" => "Crear WS",
+                                                                _ => "Crear",
+                                                            } }
                                                         </button>
                                                         <button
                                                             style="height: 26px; font-size: 12px;"

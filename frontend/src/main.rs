@@ -580,7 +580,12 @@ fn app() -> Html {
                             AppTab::Workspaces => html! {
                                 <WorkspacesPage
                                     db_tree={(*db_tree).clone()}
+                                    hide_sidebar={*panel_open}
                                     on_open_workspace_file={open_workspace_file.clone()}
+                                    on_data_changed={{
+                                        let ws_refresh_tick = ws_refresh_tick.clone();
+                                        Callback::from(move |_| ws_refresh_tick.set(ws_refresh_tick.wrapping_add(1)))
+                                    }}
                                     on_notify={show_toast.clone()}
                                 />
                             },
@@ -634,6 +639,7 @@ fn app() -> Html {
                                     <DatabasesPage
                                         db_tree={(*db_tree).clone()}
                                         selected_table={sel}
+                                        hide_sidebar={*panel_open}
                                         on_select_table={{
                                             let selected_db_table = selected_db_table.clone();
                                             let open_tab = open_tab.clone();

@@ -74,30 +74,30 @@ pub fn home_page(props: &HomePageProps) -> Html {
     let steps: [(Html, &str, &str, String, NavSection); 4] = [
         (
             icon_upload(15),
-            "1. Ingest",
-            "Upload CSV files to Bronze",
-            format!("{bronze_n} bronze tables"),
+            "1. Cargar",
+            "Sube archivos CSV a Bronze",
+            format!("{bronze_n} tablas bronze"),
             NavSection::Upload,
         ),
         (
             icon_flow(15),
-            "2. Transform",
-            "Bronze to Silver to Gold",
-            format!("{total_tables} total tables"),
+            "2. Organizar",
+            "Capas Bronze, Silver y Gold",
+            format!("{total_tables} tablas totales"),
             NavSection::Pipelines,
         ),
         (
             icon_play(14),
-            "3. Query",
-            "SQL on SQLite",
-            format!("{} saved queries", *saved_count),
+            "3. Consultar",
+            "SQL sobre SQLite",
+            format!("{} guardadas", *saved_count),
             NavSection::Worksheets,
         ),
         (
             icon_bars(15),
-            "4. Visualize",
-            "Dashboards & KPIs",
-            format!("{gold_n} gold tables"),
+            "4. Visualizar",
+            "Dashboards e indicadores",
+            format!("{gold_n} tablas gold"),
             NavSection::Dashboards,
         ),
     ];
@@ -106,8 +106,8 @@ pub fn home_page(props: &HomePageProps) -> Html {
 
     html! {
         <div class="pad">
-            <h2>{ "Welcome, Data Engineer" }</h2>
-            <p class="mut" style="margin: 0 0 14px;">{ "Follow your data from upload to dashboard." }</p>
+            <h2>{ "Bienvenido a TEINOR Data Workspace" }</h2>
+            <p class="mut" style="margin: 0 0 14px;">{ "Sigue tus datos desde la carga hasta el dashboard." }</p>
 
             <div class="home-flow">
                 { for steps.into_iter().enumerate().map(|(idx, (ic, title, desc, meta, nav))| {
@@ -133,21 +133,21 @@ pub fn home_page(props: &HomePageProps) -> Html {
             <div class="row-wrap" style="margin: 14px 0 22px; gap: 8px;">
                 <button class="btn-pri" onclick={props.on_new_worksheet.reform(|_| ())}>
                     { icon_plus(14) }
-                    <span>{ "SQL file" }</span>
+                    <span>{ "Archivo SQL" }</span>
                 </button>
                 <button onclick={props.on_navigate.reform(|_| NavSection::Databases)}>
                     { icon_database(14) }
-                    <span>{ "Browse databases" }</span>
+                    <span>{ "Ver tablas" }</span>
                 </button>
                 <button onclick={props.on_navigate.reform(|_| NavSection::Upload)}>
                     { icon_upload(14) }
-                    <span>{ "Upload data" }</span>
+                    <span>{ "Subir CSV" }</span>
                 </button>
             </div>
 
             <div class="card">
                 <div class="li" style="cursor: default;">
-                    <b>{ "Recent queries" }</b>
+                    <b>{ "Consultas recientes" }</b>
                     <button
                         class="g"
                         style="padding: 2px 6px; font-size: 12px; color: var(--brand);"
@@ -188,7 +188,7 @@ pub fn home_page(props: &HomePageProps) -> Html {
 
             <div class="card" style="margin-top: 18px;">
                 <div class="li" style="cursor: default;">
-                    <b>{ "Lakehouse layers" }</b>
+                    <b>{ "Capas de datos" }</b>
                     <span class="mut mono" style="font-size: 12px;">{ format!("sqlite://{db_path}") }</span>
                 </div>
                 { for layers.into_iter().map(|(layer, count)| {
@@ -211,7 +211,7 @@ pub fn home_page(props: &HomePageProps) -> Html {
                     html! {
                         <div class="li" onclick={on_click}>
                             <span>{ layer }</span>
-                            <span class="mut">{ format!("{count} tables") }</span>
+                            <span class="mut">{ format!("{count} tablas") }</span>
                         </div>
                     }
                 }) }

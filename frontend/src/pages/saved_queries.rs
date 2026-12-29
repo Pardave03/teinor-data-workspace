@@ -41,7 +41,7 @@ pub fn saved_queries_page(props: &SavedQueriesPageProps) -> Html {
         <div class="pad" style="max-width: none;">
             <div class="row-between" style="margin-bottom: 12px;">
                 <div>
-                    <h2>{ "Saved Queries" }</h2>
+                    <h2>{ "Consultas guardadas" }</h2>
                     <p class="mut" style="margin: 0;">{ "Consultas SQL guardadas en el servidor. Haz click en cualquiera para abrirla en el editor." }</p>
                 </div>
                 <button
@@ -63,10 +63,10 @@ pub fn saved_queries_page(props: &SavedQueriesPageProps) -> Html {
                 <table>
                     <thead>
                         <tr>
-                            <th>{ "Query" }</th>
-                            <th>{ "Folder" }</th>
-                            <th>{ "Description" }</th>
-                            <th>{ "Last modified" }</th>
+                            <th>{ "Consulta" }</th>
+                            <th>{ "Carpeta" }</th>
+                            <th>{ "Descripción" }</th>
+                            <th>{ "Última modificación" }</th>
                             <th style="width: 60px;"></th>
                         </tr>
                     </thead>

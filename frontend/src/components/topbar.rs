@@ -48,17 +48,17 @@ pub fn topbar(props: &TopbarProps) -> Html {
 
                     let (label_html, can_close, ws_edit_info) = match tab {
                         AppTab::Home => (
-                            html! { <>{ icon_home(14) }<span>{ "Home" }</span></> },
+                            html! { <>{ icon_home(14) }<span>{ "Inicio" }</span></> },
                             false,
                             None,
                         ),
                         AppTab::History => (
-                            html! { <>{ icon_clock(14) }<span>{ "Query History" }</span></> },
+                            html! { <>{ icon_clock(14) }<span>{ "Historial" }</span></> },
                             true,
                             None,
                         ),
                         AppTab::SavedQueries => (
-                            html! { <>{ icon_bookmark(14) }<span>{ "Saved Queries" }</span></> },
+                            html! { <>{ icon_bookmark(14) }<span>{ "Guardadas" }</span></> },
                             true,
                             None,
                         ),
@@ -68,7 +68,7 @@ pub fn topbar(props: &TopbarProps) -> Html {
                             None,
                         ),
                         AppTab::Upload => (
-                            html! { <>{ icon_upload(14) }<span>{ "Upload data" }</span></> },
+                            html! { <>{ icon_upload(14) }<span>{ "Subir CSV" }</span></> },
                             true,
                             None,
                         ),
@@ -218,7 +218,7 @@ pub fn topbar(props: &TopbarProps) -> Html {
                     onclick={props.on_toggle_panel.reform(|_| ())}
                 >
                     { icon_focus(14) }
-                    <span>{ "Focus" }</span>
+                    <span>{ "Enfoque" }</span>
                 </button>
             </div>
         </header>

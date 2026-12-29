@@ -19,6 +19,7 @@ use crate::models::{
 pub struct DatabasesPageProps {
     pub db_tree: Option<DatabaseTreeResponse>,
     pub selected_table: Option<(String, String)>,
+    pub hide_sidebar: bool,
     pub on_select_table: Callback<Option<(String, String)>>,
     pub on_refresh: Callback<()>,
     pub on_open_sql: Callback<(String, String)>,
@@ -244,7 +245,9 @@ pub fn databases_page(props: &DatabasesPageProps) -> Html {
 
     html! {
         <div class="db-split">
-            <aside class="db-tree-pane">
+            { if !props.hide_sidebar {
+                html! {
+                    <aside class="db-tree-pane">
                 <div class="panel-header">
                     <span class="panel-title">{ "Explorador de Datos" }</span>
                     <div class="row" style="gap: 2px;">
@@ -391,6 +394,8 @@ pub fn databases_page(props: &DatabasesPageProps) -> Html {
                     }) }
                 </div>
             </aside>
+                }
+            } else { html! {} } }
 
             <section class="db-detail-pane">
                 { if let Some((schema, table)) = props.selected_table.as_ref() {
@@ -458,6 +463,24 @@ pub fn databases_page(props: &DatabasesPageProps) -> Html {
                                         } else { html! {} } }
                                     </div>
                                     <div class="row-wrap" style="gap: 6px;">
+                                        { if props.hide_sidebar {
+                                            html! {
+                                                <button
+                                                    class="btn btn-sm"
+                                                    onclick={{
+                                                        let create_open = create_open.clone();
+                                                        let create_err = create_err.clone();
+                                                        Callback::from(move |_| {
+                                                            create_err.set(None);
+                                                            create_open.set(true);
+                                                        })
+                                                    }}
+                                                >
+                                                    { icon_plus(12) }
+                                                    <span>{ "Nueva tabla" }</span>
+                                                </button>
+                                            }
+                                        } else { html! {} } }
                                         <button
                                             class="btn btn-sm"
                                             disabled={detail.is_none()}
