@@ -5,6 +5,8 @@ from app.models.data import DatabaseTreeResponse, TableDetailResponse
 from app.database import get_connection
 from app.services.database_service import get_database_tree, get_table_details, get_catalog, update_catalog
 from app.services.dataset_identity import ensure_dataset_binding, ensure_new_dataset_name
+from app.services.audit_service import record_event
+from app.services.upload_service import validate_identifier, validate_schema
 
 router = APIRouter(prefix="/api/databases", tags=["Databases"])
 catalog_router = APIRouter(prefix="/api/catalog", tags=["Catalog"])
@@ -21,7 +23,6 @@ class CreateTableRequest(BaseModel):
 
 @router.post("/tables", status_code=201)
 def create_table(payload: CreateTableRequest):
-    from app.services.upload_service import validate_identifier, validate_schema
     schema = validate_schema(payload.schema_name)
     table = validate_identifier(payload.table_name, "tabla")
     allowed_types = {"TEXT", "INTEGER", "REAL", "NUMERIC", "BLOB"}
@@ -43,6 +44,12 @@ def create_table(payload: CreateTableRequest):
         conn.executemany("INSERT INTO dataset_columns(dataset_id,column_name,data_type,ordinal_position,nullable) VALUES(?,?,?,?,1)", [(dataset_id,n,t,i) for i,(n,t) in enumerate(columns)])
         conn.execute("INSERT INTO dataset_metadata(dataset_id,description) VALUES(?,?)", (dataset_id,payload.description))
         ensure_dataset_binding(conn, schema, table)
+        record_event(
+            conn, event_type="dataset.created", resource_type="dataset", resource_id=dataset_id,
+            resource_name=f"{schema}.{table}", dataset_id=dataset_id,
+            description="El dataset se creó mediante el endpoint de tablas.",
+            details={"schema_name": schema, "table_name": table, "columns": [name for name, _ in columns]},
+        )
         return {"schema_name":schema,"table_name":table,"columns":[{"name":n,"type":t} for n,t in columns]}
 
 class CatalogUpdate(BaseModel):

@@ -329,3 +329,157 @@ Ejemplo de respuesta de archivo:
 El backend solo ejecuta sentencias SQL de lectura en conexión SQLite `mode=ro`, con authorizer y límite de tiempo. `schema_context` enviado por algunas versiones del frontend se ignora para compatibilidad; capas son lógicas y no namespaces SQLite. El cliente Yew tiene otras llamadas (pipelines, snapshots, ML, automatizaciones y RBAC) que no están implementadas en este backend y responden 404; no se simulan.
 
 `POST /api/query/explain` recibe `{ "sql": "SELECT ..." }` y devuelve `{query_text, steps}` a partir de `EXPLAIN QUERY PLAN`, también en conexión de solo lectura.
+
+## 11. Governance: metadatos y clasificación
+
+Estas rutas administran descripciones, clasificación y etiquetas de datasets existentes en el catálogo. La clasificación es información descriptiva: no autoriza ni bloquea consultas o accesos.
+
+### `GET /api/governance/datasets/{schema_name}/{table_name}`
+Devuelve metadatos descriptivos, fechas del catálogo y datos de procedencia/carga existentes.
+
+### `PUT /api/governance/datasets/{schema_name}/{table_name}`
+Actualiza únicamente los campos presentes en el JSON; los omitidos conservan su valor actual. Los campos descriptivos de texto aceptan `null` o `""` para limpiarlos. `classification` no acepta `null`. En `additional_metadata`, omitir conserva el objeto actual y enviar `null` o `{}` lo limpia. El endpoint mantiene el método `PUT` por compatibilidad, pero su semántica es de actualización parcial.
+
+```json
+{
+  "display_name": "Ventas por canal",
+  "description": "Ventas por tienda y día",
+  "purpose": "Seguimiento comercial",
+  "responsible_area": "Finanzas",
+  "responsible_contact": "datos@example.com",
+  "classification": "Confidencial",
+  "additional_metadata": {"retention_days": 730, "region": "PE"}
+}
+```
+
+La respuesta `200` incluye `schema_name`, `name` (nombre visible), `table_name` (identidad física), los campos descriptivos, clasificación, JSON adicional, `created_at`, `updated_at` y los datos existentes `source_file`, `file_size_bytes`, `loaded_at` y `provenance`. Si no hay nombre visible, `name` devuelve `table_name`.
+
+### `PATCH /api/governance/datasets/{schema_name}/{table_name}/classification`
+Actualiza solo la clasificación del dataset con `{ "classification": "Interno" }`.
+
+### `GET /api/governance/datasets/{schema_name}/{table_name}/columns`
+Lista los metadatos de columnas ordenados por posición. `declared_type` refleja el tipo descriptivo registrado; modificarlo no altera la tabla física SQLite.
+
+Cada elemento devuelve `name`, `description`, `declared_type`, `detected_type`, `is_sensitive`, `classification`, `ordinal_position` y `nullable`.
+
+### `PUT /api/governance/datasets/{schema_name}/{table_name}/columns/{column_name}`
+Actualiza únicamente los campos presentes; los omitidos conservan su valor actual. `description` y `detected_type` aceptan `null` o texto vacío para limpiarse. `declared_type` y `classification` no aceptan `null`.
+
+```json
+{
+  "description": "Correo de contacto del cliente",
+  "declared_type": "TEXT",
+  "detected_type": "email",
+  "is_sensitive": true,
+  "classification": "Restringido"
+}
+```
+
+`PATCH /api/governance/datasets/{schema_name}/{table_name}/columns/{column_name}/classification` actualiza solo la clasificación de la columna.
+
+### Etiquetas
+
+- `GET /api/governance/datasets/{schema_name}/{table_name}/tags` devuelve `{ "items": ["clientes", "ventas"] }`.
+- `POST /api/governance/datasets/{schema_name}/{table_name}/tags` recibe `{ "tag": "clientes" }` y responde `201`.
+- `DELETE /api/governance/datasets/{schema_name}/{table_name}/tags/{tag}` elimina la etiqueta y responde `204`.
+
+Las clasificaciones permitidas son `Público`, `Interno`, `Confidencial` y `Restringido`. Validación de payload o clasificación inválida: `422`; dataset o columna inexistente: `404`; identificador de esquema, tabla o columna inválido: `400`; etiqueta duplicada equivalente según NFKC + Unicode `casefold()`: `409`. La comparación normalizada se aplica en los endpoints de Governance; el esquema SQLite actual conserva su restricción `NOCASE` ASCII. Los tags se limitan a 80 caracteres y conservan la capitalización original de la primera etiqueta registrada.
+
+## 12. Governance: Data Lineage y Audit Log
+
+Las relaciones de lineage se registran explícitamente. El backend no las deduce por nombres, capas ni consultas. El origen disponible de una carga se arma desde `dataset_metadata` y `upload_history`; si esos registros no contienen evidencia, `origin.available` es `false`.
+
+### Lineage
+
+- `GET /api/governance/datasets/{schema_name}/{table_name}/lineage` devuelve `dataset`, `origin`, `dependencies`, `dependents`, `upload_history_available` y hasta 100 registros reales de `upload_history`.
+- `GET /api/governance/datasets/{schema_name}/{table_name}/lineage/dependencies` devuelve las relaciones entrantes (datasets de los que depende el dataset consultado).
+- `GET /api/governance/datasets/{schema_name}/{table_name}/lineage/dependents` devuelve las relaciones salientes (datasets que dependen del consultado).
+- `POST /api/governance/lineage` registra una relación explícita y responde `201`.
+- `DELETE /api/governance/lineage/{relation_id}` elimina una relación y responde `204`.
+
+Ejemplo de creación:
+
+```json
+{
+  "source_schema": "bronze",
+  "source_table": "raw_sales",
+  "target_schema": "silver",
+  "target_table": "clean_sales",
+  "relation_type": "transforms",
+  "description": "Normalización de ventas para análisis"
+}
+```
+
+La respuesta de `POST` contiene `id`, objetos `source` y `target` (`id`, `schema_name`, `table_name`), `relation_type`, `description` y `created_at`. Dataset inexistente: `404`; payload inválido o autorelación: `422`; duplicado o ciclo: `409`. No se impone orden entre capas; sí se previenen ciclos.
+
+### Audit Log
+
+- `GET /api/governance/audit` lista eventos globales.
+- `GET /api/governance/datasets/{schema_name}/{table_name}/audit` lista eventos ligados al dataset como recurso principal o relacionado.
+
+Ambos aceptan `event_type` (coincidencia exacta), `start_at` y `end_at` (fechas ISO 8601 inclusivas), `page` (desde 1) y `page_size` (1–200, predeterminado 50). Devuelven `{ "items": [...], "page": 1, "page_size": 50, "total": 0 }`. Cada evento incluye `id`, `event_type`, `resource_type`, `resource_id`, `resource_name`, `dataset_id`, `related_dataset_id`, `actor`, `occurred_at`, `description` y `details`. `actor` es `null` porque este alcance no implementa identidad de usuarios.
+
+Los eventos actuales incluyen `dataset.created`, `dataset.upload.succeeded`, `dataset.upload.failed`, `governance.dataset.metadata.updated`, `governance.dataset.classification.updated`, `governance.column.metadata.updated`, `governance.column.classification.updated`, `governance.tag.created`, `governance.tag.deleted`, `lineage.relationship.created` y `lineage.relationship.deleted`. Los eventos de éxito de cargas y cambios se escriben dentro de la transacción principal; los fallos de carga se registran como fallidos junto con el registro de `upload_history` fallido. El historial de cargas sigue siendo la fuente detallada de cargas y el historial SQL sigue en `query_history`; no se duplican en el audit log.
+
+El backend actual no tiene endpoint para eliminar datasets. La migración mantiene el lineage en cascada y conserva eventos si otra operación interna elimina un dataset, pero el evento `dataset.deleted` y una API de eliminación no están implementados en esta etapa.
+
+## 13. Data Quality: perfilado y evaluaciones
+
+Los endpoints consultan la tabla física del dataset después de validar su catálogo e identidad. `GET` devuelve estadísticas actuales sin persistir; `POST /evaluate` crea una instantánea histórica. Dataset inexistente: `404`; identificador inválido: `400`; más de 256 columnas: `422`.
+
+- `GET /api/quality/datasets/{schema_name}/{table_name}/profile` devuelve estadísticas generales, estadísticas por columna, hallazgos y puntuación.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/columns` devuelve `dataset`, `generated_at` e `items` con perfil de cada columna.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/findings` devuelve hallazgos actuales recalculados.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/score` devuelve puntuación actual, estado y componentes.
+- `POST /api/quality/datasets/{schema_name}/{table_name}/evaluate` devuelve el perfil con `evaluation_id` y guarda una instantánea; responde `201`.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/evaluations?page=1&page_size=50` lista evaluaciones guardadas.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/evaluations/{evaluation_id}` devuelve el perfil histórico completo.
+
+Cada perfil informa filas, columnas, filas duplicadas adicionales, NULLs totales y porcentaje, columnas completamente vacías, además de tipo declarado y detectado, NULLs, valores distintos, valores que aparecen una sola vez, ocurrencias duplicadas, cadenas vacías, espacios, fallos de conversión, mínimo/máximo numérico o fecha y longitudes de texto. El conteo de valores duplicados por columna es descriptivo; no se considera un hallazgo de error por sí solo. Los NULL se reportan como informativos, no como error automático.
+
+La tabla `quality_assessments` conserva JSON de cada evaluación para permitir consulta y comparación posterior; no almacena una tabla derivada de hallazgos.
+
+## 14. Data Quality: reglas personalizadas
+
+Las reglas se asocian a un dataset; excepto `unique_combination`, requieren una columna física existente. Los identificadores se resuelven contra el esquema real y se citan como identificadores SQL; los valores configurados se enlazan como parámetros. Si Replace elimina una columna, la regla permanece y su próxima ejecución registra un error.
+
+### Tipos y parámetros
+
+| `rule_type` | Parámetros | Columna |
+| --- | --- | --- |
+| `not_null` | `{}` | Requerida |
+| `max_null_percentage` | `{ "max_percentage": 5 }` | Requerida, 0–100 |
+| `no_empty_strings` | `{}` | Requerida |
+| `no_whitespace_only` | `{}` | Requerida |
+| `unique` | `{}` | Requerida; NULL se evalúa por separado |
+| `unique_combination` | `{ "columns": ["country", "code"] }` | Se omite; 2–32 columnas |
+| `allowed_values` | `{ "values": ["open", "closed"] }` | Requerida; 1–500 escalares |
+| `prohibited_values` | `{ "values": ["unknown"] }` | Requerida; 1–500 escalares |
+| `regex` | `{ "pattern": "^[A-Z]{2}[0-9]+$" }` | Requerida; coincidencia completa, hasta 256 caracteres |
+| `range` | `{ "min": 0, "max": 100 }` | Requerida; mínimo/máximo inclusivos, uno o ambos |
+| `text_length` | `{ "min": 1, "max": 80 }` | Requerida; uno o ambos |
+| `expected_type` | `{ "expected_type": "integer" }` | Requerida; `integer`, `numeric`, `boolean`, `date`, `text` o `blob` |
+
+Severidades permitidas: `low`, `medium`, `high`. Cada definición incluye `name`, `description`, `dataset_id`, `column_name`, tipo, parámetros, severidad, estado activo y fechas.
+
+### Endpoints
+
+- `POST /api/quality/datasets/{schema_name}/{table_name}/rules` crea una regla (`201`).
+- `GET /api/quality/datasets/{schema_name}/{table_name}/rules?active=true|false` lista reglas.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/rules/{rule_id}` consulta una regla.
+- `PATCH /api/quality/datasets/{schema_name}/{table_name}/rules/{rule_id}` actualiza solo campos presentes.
+- `POST /api/quality/datasets/{schema_name}/{table_name}/rules/{rule_id}/activate` y `/deactivate` cambian su estado.
+- `DELETE /api/quality/datasets/{schema_name}/{table_name}/rules/{rule_id}` elimina la definición (`204`); sus resultados anteriores permanecen.
+- `POST /api/quality/datasets/{schema_name}/{table_name}/rules/evaluate` ejecuta reglas activas y persiste una corrida (`201`).
+- `GET /api/quality/datasets/{schema_name}/{table_name}/rule-evaluations?page=1&page_size=50` pagina corridas.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/rule-evaluations/{execution_id}` obtiene el detalle.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/rule-evaluations/compare/{baseline_id}/{comparison_id}` compara corridas.
+- `GET /api/quality/datasets/{schema_name}/{table_name}/rules/{rule_id}/history?page=1&page_size=50` consulta historial, incluso si se borró la regla.
+
+Cada resultado contiene regla, columna, severidad, estado (`passed`, `failed`, `error`), contador de registros afectados, total evaluado, porcentaje, mensaje y hasta cinco referencias `sample_rowids` cuando SQLite las ofrece. Un error de regla no detiene las otras. Estados globales: `complete`, `partial`, `failed`, `no_rules`. Dataset inexistente: `404`; columna inexistente o ID fuera del dataset: `404`; parámetros, severidad, tipo o paginación inválidos: `422`. Las reglas de unicidad omiten NULL; usa además `not_null` si NULL no está permitido.
+
+### Puntuación combinada
+
+`profile_score` conserva sin cambios la fórmula automática de Parte 1. La puntuación por regla es `100 - failure_percentage × severity_weight / 3` (low=1, medium=2, high=3); una regla aprobada vale 100 y los errores no participan. `rules_score` toma la peor puntuación individual en vez de promediarlas, evitando acumular penalizaciones de reglas que se solapan. `combined_score` es `min(profile_score, rules_score)` cuando ambas existen; sin reglas evaluables mantiene el perfil automático. Cada corrida guarda `score_method` para identificar esta fórmula.
+
+Las corridas personalizadas se persisten en tablas separadas de `quality_assessments`. La comparación clasifica reglas como `improved`, `worsened`, `unchanged`, `incomparable`, `definition_changed`, `new` o `removed` usando sus parámetros capturados y porcentaje de incumplimiento.

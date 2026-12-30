@@ -11,6 +11,7 @@ from fastapi import HTTPException, UploadFile
 from app.database import get_connection
 from app.services.dataset_identity import ensure_dataset_binding
 from app.services.metadata_utils import decode_provenance, encode_provenance
+from app.services.audit_service import record_event
 
 ALLOWED_SCHEMAS = {"bronze", "silver", "gold"}
 ALLOWED_MODES = {"append", "replace"}
@@ -80,6 +81,10 @@ async def import_csv_to_sqlite(
 
     with get_connection(readonly=False) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        previous_dataset = conn.execute(
+            "SELECT id FROM datasets_catalog WHERE schema_name=? AND table_name=? COLLATE NOCASE",
+            (schema, clean_table),
+        ).fetchone()
         physical_table = ensure_dataset_binding(conn, schema, clean_table, operation=mode)
         df.to_sql(physical_table, conn, if_exists=mode, index=False)
 
@@ -95,11 +100,35 @@ async def import_csv_to_sqlite(
         )
         dataset = conn.execute("SELECT id FROM datasets_catalog WHERE schema_name=? AND table_name=? COLLATE NOCASE", (schema, physical_table)).fetchone()
         dataset_id = dataset["id"]
+        existing_columns = {
+            row["column_name"].casefold(): dict(row)
+            for row in conn.execute(
+                "SELECT column_name,description,detected_type,is_sensitive,classification "
+                "FROM dataset_columns WHERE dataset_id=?",
+                (dataset_id,),
+            ).fetchall()
+        }
         physical_columns = conn.execute(f'PRAGMA table_info("{physical_table}")').fetchall()
         conn.execute("DELETE FROM dataset_columns WHERE dataset_id=?", (dataset_id,))
         for col in physical_columns:
-            conn.execute("INSERT INTO dataset_columns(dataset_id,column_name,data_type,ordinal_position,nullable) VALUES(?,?,?,?,?)",
-                         (dataset_id, col["name"], col["type"] or "TEXT", col["cid"], 0 if col["notnull"] else 1))
+            previous = existing_columns.get(col["name"].casefold(), {})
+            conn.execute(
+                """INSERT INTO dataset_columns(
+                       dataset_id,column_name,data_type,ordinal_position,nullable,
+                       description,detected_type,is_sensitive,classification)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    dataset_id,
+                    col["name"],
+                    col["type"] or "TEXT",
+                    col["cid"],
+                    0 if col["notnull"] else 1,
+                    previous.get("description", ""),
+                    previous.get("detected_type"),
+                    previous.get("is_sensitive", 0),
+                    previous.get("classification", "Interno"),
+                ),
+            )
         old_metadata = conn.execute("SELECT provenance FROM dataset_metadata WHERE dataset_id=?", (dataset_id,)).fetchone()
         provenance = decode_provenance(old_metadata["provenance"] if old_metadata else None)
         provenance["operation"] = mode
@@ -107,12 +136,37 @@ async def import_csv_to_sqlite(
         rows_processed = len(df)
         if file_size_bytes < 0 or rows_processed < 0 or total_rows < 0:
             raise HTTPException(status_code=400, detail="Tamaño de archivo y cantidades de filas deben ser no negativos.")
-        conn.execute("""INSERT INTO dataset_metadata(dataset_id,source_file,file_size_bytes,loaded_at,provenance)
-            VALUES(?,?,?,?,?) ON CONFLICT(dataset_id) DO UPDATE SET source_file=excluded.source_file,
-            file_size_bytes=excluded.file_size_bytes, loaded_at=excluded.loaded_at, provenance=excluded.provenance""",
+        conn.execute("""INSERT INTO dataset_metadata(dataset_id,source_file,file_size_bytes,loaded_at,provenance,updated_at)
+            VALUES(?,?,?,?,?,strftime('%Y-%m-%d %H:%M:%f','now'))
+            ON CONFLICT(dataset_id) DO UPDATE SET source_file=excluded.source_file,
+            file_size_bytes=excluded.file_size_bytes, loaded_at=excluded.loaded_at,
+            provenance=excluded.provenance, updated_at=excluded.updated_at""",
             (dataset_id, file.filename, file_size_bytes, datetime.now(timezone.utc).isoformat(), encode_provenance(provenance)))
-        conn.execute("""INSERT INTO upload_history(dataset_id,file_name,schema_name,table_name,operation,rows_processed,rows_inserted,status)
+        upload_cursor = conn.execute("""INSERT INTO upload_history(dataset_id,file_name,schema_name,table_name,operation,rows_processed,rows_inserted,status)
             VALUES(?,?,?,?,?,?,?,'Success')""", (dataset_id,file.filename,schema,physical_table,mode,rows_processed,rows_processed))
+        if previous_dataset is None:
+            record_event(
+                conn,
+                event_type="dataset.created",
+                resource_type="dataset",
+                resource_id=dataset_id,
+                resource_name=f"{schema}.{physical_table}",
+                dataset_id=dataset_id,
+                description="El dataset se creó mediante una carga CSV.",
+                details={"schema_name": schema, "table_name": physical_table},
+            )
+        record_event(
+            conn,
+            event_type="dataset.upload.succeeded",
+            resource_type="dataset",
+            resource_id=dataset_id,
+            resource_name=f"{schema}.{physical_table}",
+            dataset_id=dataset_id,
+            description=f"Carga CSV {mode} completada.",
+            details={"upload_id": upload_cursor.lastrowid, "file_name": file.filename,
+                     "operation": mode, "rows_processed": rows_processed,
+                     "rows_inserted": rows_processed, "total_rows": total_rows},
+        )
         conn.commit()
 
     return {

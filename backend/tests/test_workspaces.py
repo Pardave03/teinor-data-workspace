@@ -153,7 +153,7 @@ class WorkspaceTests(unittest.TestCase):
         with db.get_connection(readonly=True) as conn:
             self.assertEqual(conn.execute(
                 "SELECT MAX(version) FROM schema_migrations"
-            ).fetchone()[0], 4)
+            ).fetchone()[0], 8)
             file_foreign_tables = {row["table"] for row in conn.execute("PRAGMA foreign_key_list(workspace_files)")}
             folder_foreign_tables = {row["table"] for row in conn.execute("PRAGMA foreign_key_list(workspace_folders)")}
             self.assertIn("workspace_folders", file_foreign_tables)
@@ -181,7 +181,7 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertIsNone(file_row["folder_id"])
                 self.assertEqual(file_row["name"], "legacy.sql")
                 self.assertEqual(file_row["content"], "SELECT 9;")
-                self.assertEqual(conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 4)
+                self.assertEqual(conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 8)
         finally:
             db.DB_PATH = current_path
 
@@ -409,7 +409,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIsNone(get_workspace_file(workspace["id"], root_file["id"])["folder_id"])
         self.assertEqual(get_workspace_file(workspace["id"], nested_file["id"])["folder_id"], folder["id"])
         with db.get_connection(readonly=True) as conn:
-            self.assertEqual(conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 4)
+            self.assertEqual(conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 8)
 
 
 if __name__ == "__main__":
