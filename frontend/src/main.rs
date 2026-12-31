@@ -561,8 +561,3 @@ fn app() -> Html {
 fn main() {
     yew::Renderer::<App>::new().render();
 }
-<<<<<<< HEAD
-...
-=======
-...
->>>>>>> origin/autenticacion
