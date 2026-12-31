@@ -37,6 +37,10 @@ def _save_history(
             """,
             (query_text, status, round(duration_ms, 2), rows_returned, error_message),
         )
+        conn.execute(
+            "INSERT INTO activity_log(actor, action, resource, details) VALUES (?, ?, ?, ?)",
+            ("ACCOUNTADMIN", "SQL query executed", f"query_history:{cur.lastrowid}", f"{status}: {rows_returned} filas"),
+        )
         conn.commit()
         return cur.lastrowid
 

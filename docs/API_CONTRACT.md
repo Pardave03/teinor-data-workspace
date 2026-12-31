@@ -173,3 +173,9 @@ Retorna métricas globales (`total_tables`, `total_records`) y métricas dinámi
 }
 ```
 * **Nota:** Si la tabla no tiene columnas compatibles (ej. `fecha`, `categoria`, `producto`), esos campos devuelven `null` o `[]` sin generar error.
+
+
+## Recuperación de contraseña
+- `POST /api/auth/password-reset/request` — recibe `{ "email": "..." }`. Solo cuentas existentes reciben correo.
+- `POST /api/auth/password-reset/verify` — recibe `{ "email": "...", "code": "XXXXXXXX" }`. Código alfanumérico de 8 caracteres, válido 2 minutos y de un solo uso.
+- `POST /api/auth/password-reset/confirm` — recibe `{ "email": "...", "reset_token": "...", "password": "..." }` para establecer la nueva contraseña.

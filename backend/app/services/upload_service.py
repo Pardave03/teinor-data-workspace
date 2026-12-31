@@ -7,6 +7,7 @@ import pandas as pd
 from fastapi import HTTPException, UploadFile
 
 from app.database import get_connection
+from app.authz import require_capability
 
 ALLOWED_SCHEMAS = {"bronze", "silver", "gold"}
 ALLOWED_MODES = {"append", "replace"}
@@ -38,7 +39,9 @@ async def import_csv_to_sqlite(
     schema_name: str,
     table_name: str | None,
     mode: Literal["append", "replace"],
+    role: str = "ACCOUNTADMIN",
 ) -> dict:
+    role = require_capability(role, "upload")
     schema = validate_schema(schema_name)
     if mode not in ALLOWED_MODES:
         raise HTTPException(status_code=400, detail="Modo inválido. Use 'append' o 'replace'.")
@@ -92,6 +95,10 @@ async def import_csv_to_sqlite(
             """,
             (schema, clean_table, total_rows),
         )
+        conn.execute("INSERT INTO import_history(file_name, schema_name, table_name, rows_inserted, mode, status, role_used) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (file.filename, schema, clean_table, len(df), mode, "Success", role))
+        conn.execute("INSERT INTO activity_log(actor, action, resource, details) VALUES (?, ?, ?, ?)",
+                     (role, "CSV imported", f"{schema}.{clean_table}", f"{len(df)} filas desde {file.filename}"))
         conn.commit()
 
     return {

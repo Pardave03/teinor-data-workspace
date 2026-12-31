@@ -1,31 +1,33 @@
-# Guía de Instalación y Ejecución (Ubuntu Linux)
+# Guía de instalación y ejecución en Windows
 
-## Requisitos previos
-- Python 3.10+ (`python3 --version`)
-- `python3-venv` y `pip`
-- Node.js 18+ y npm (para el frontend)
+## Requisitos
+- Python 3.10 o superior.
+- Rust y Cargo.
+- Target `wasm32-unknown-unknown`.
+- Trunk.
 
-## 1. Backend (FastAPI + SQLite)
-
-```bash
+## Backend (terminal 1)
+```powershell
 cd backend
-python3 -m venv .venv
-source .venv/bin/activate
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- API disponible en: `http://localhost:8000`
-- Documentación interactiva (Swagger): `http://localhost:8000/docs`
-- Health check: `http://localhost:8000/api/health`
-- La base de datos `backend/data/teinor.db` se crea automáticamente al iniciar.
+API: `http://127.0.0.1:8000` · Swagger: `http://127.0.0.1:8000/docs`.
 
-## 2. Frontend (React + Vite)
-
-```bash
+## Frontend (terminal 2)
+Instalación inicial:
+```powershell
+rustup target add wasm32-unknown-unknown
+cargo install trunk
+```
+Ejecución:
+```powershell
 cd frontend
-npm install
-npm run dev
+trunk serve
 ```
+Frontend: `http://127.0.0.1:5173`.
 
-- Aplicación disponible en: `http://localhost:5173`
+La base de datos SQLite se crea automáticamente en `backend/data/teinor.db`.

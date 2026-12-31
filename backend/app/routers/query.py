@@ -1,5 +1,5 @@
 from typing import Literal, Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, Query
 
 from app.models.query import (
     QueryExecuteRequest,
@@ -7,6 +7,7 @@ from app.models.query import (
     QueryHistoryItem,
     QueryHistoryResponse,
 )
+from app.authz import require_capability
 from app.services.query_service import (
     execute_readonly_query,
     get_query_history,
@@ -17,7 +18,8 @@ router = APIRouter(prefix="/api/query", tags=["SQL Editor & History"])
 
 
 @router.post("/execute", response_model=QueryExecuteResponse)
-def execute_query(payload: QueryExecuteRequest):
+def execute_query(payload: QueryExecuteRequest, role: str = Header("ACCOUNTADMIN", alias="X-Teinor-Role")):
+    require_capability(role, "sql")
     """Ejecuta una consulta SQL de solo lectura (SELECT o WITH) y la registra en el historial."""
     return execute_readonly_query(sql=payload.sql, limit=payload.limit)
 
